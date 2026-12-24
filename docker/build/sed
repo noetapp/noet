@@ -1,0 +1,5 @@
+#!/bin/sh
+# scripts/stage-bundle.sh is written for the macOS sed (`sed -i ''`). GNU sed takes no empty
+# argument after -i, so drop it. Used only inside the image's build stage.
+if [ "$1" = "-i" ] && [ -z "$2" ]; then shift 2; exec /usr/bin/sed -i "$@"; fi
+exec /usr/bin/sed "$@"

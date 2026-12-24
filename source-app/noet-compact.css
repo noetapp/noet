@@ -1,0 +1,180 @@
+/* noet-compact.css — compact (phone) layout layer; plan §12 "Layout", §20 decision 4.
+   Every rule is inside max-width:700px AND scoped to html.tk-compact (set by
+   noet-compact.js), so desktop rendering is untouched. Notes.dc.html styles are
+   inline, hence the !important overrides. The .tk-* classes are static hooks added
+   to Notes.dc.html; compact-only elements carry an inline display:none. */
+/* the scrim node exists on every width; it is only ever shown in compact */
+.tk-scrim { display: none; }
+
+@media (max-width: 700px) {
+  html.tk-compact, html.tk-compact body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+
+  /* the app box = the visual viewport (toolbar rides above the keyboard) */
+  html.tk-compact .tk-root {
+    position: fixed !important; left: 0; right: 0; top: var(--tk-vvt, 0px);
+    height: var(--tk-vvh, 100dvh) !important; box-sizing: border-box;
+    padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
+    font-size: 15px !important;
+  }
+
+  /* ---- single pane ---- */
+  html.tk-compact .tk-list, html.tk-compact .tk-editor { flex: 1 1 auto !important; width: 100% !important; min-width: 0; border-right: none !important; }
+  html.tk-compact[data-tk-pane="list"] .tk-editor { display: none !important; }
+  html.tk-compact[data-tk-pane="editor"] .tk-list { display: none !important; }
+  html.tk-compact .tk-tabs, html.tk-compact .tk-raildrag, html.tk-compact .tk-railcollapse,
+  html.tk-compact .tk-sidebaropen { display: none !important; }
+
+  /* ---- drawer sidebar ---- */
+  html.tk-compact .tk-rail {
+    position: fixed !important; top: 0; bottom: 0; left: 0; z-index: 60;
+    width: min(84vw, 320px) !important; box-sizing: border-box;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    transform: translateX(-105%); transition: transform .22s ease; visibility: hidden;
+    box-shadow: 0 0 40px rgba(0,0,0,.45);
+  }
+  html.tk-compact[data-tk-drawer="open"] .tk-rail { transform: none; visibility: visible; }
+  html.tk-compact[data-tk-drawer="open"] .tk-scrim {
+    display: block; position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.45);
+  }
+  /* The drawer's content is the desktop sidebar (noet-desk.css). These rules select on
+     explicit hooks — .tk-railrow (every tappable row), .tk-railbtn (small icon buttons),
+     .tk-railfoot (ledger + Settings) — never on inline style text or child position. */
+  html.tk-compact .tk-rail { padding: calc(env(safe-area-inset-top) + 2px) 10px calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 10px) !important; }
+  html.tk-compact .tk-railhead { height: 52px !important; padding: 0 4px 0 8px !important; }
+  /* rail rows (smart lists, favorites, folders, New note, Settings) -> 44pt tap targets */
+  html.tk-compact .tk-rail .tk-railrow { height: auto !important; min-height: 44px; box-sizing: border-box; font-size: 15px !important; }
+  html.tk-compact .tk-rail .tk-railbtn { min-width: 44px !important; min-height: 44px !important; }
+  html.tk-compact .tk-railfoot { height: auto !important; min-height: 48px; }
+
+  /* ---- note list ---- */
+  html.tk-compact .tk-listhead {
+    height: auto !important; min-height: 56px; box-sizing: border-box;
+    padding: calc(env(safe-area-inset-top) + 6px) 8px 6px !important;
+  }
+  html.tk-compact .tk-drawerbtn {
+    display: grid !important; place-items: center; flex: none; width: 44px; height: 44px;
+    border: none; border-radius: 10px; background: transparent; cursor: pointer;
+    color: var(--text, #cdd6f4); font-size: 22px; line-height: 1;
+  }
+  html.tk-compact .tk-listhead .tk-searchbox { height: 44px !important; border-radius: 11px !important; min-width: 0; }
+  /* sort: arrow + a word ("Newest"/"Oldest") — the bare arrow was unreadable (polish #4) */
+  html.tk-compact .tk-sortbtn {
+    flex: none; border: none; border-radius: 9px; background: transparent; color: var(--mute, #82869e);   /* phase 7: legacy --dim is 4.1 on Latte's list */
+    cursor: pointer; justify-content: center;
+  }
+  html.tk-compact .tk-sortbtn {
+    width: auto !important; min-width: 44px; height: 44px !important; padding: 0 8px !important;
+    font-size: 16px !important; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
+  }
+  html.tk-compact .tk-sortlbl { display: inline !important; font-size: 13px; font-weight: 600; }
+  /* search ⓧ: a 20px glyph inside a 36px hit area */
+  html.tk-compact .tk-searchclear {
+    width: 22px !important; height: 22px !important; line-height: 22px !important; font-size: 12px !important;
+    box-sizing: content-box; border: 7px solid transparent !important; background-clip: padding-box !important; margin-right: -7px;
+  }
+  /* search-bar icons at touch scale (they're 15px on desktop) */
+  html.tk-compact .tk-listhead .tk-ico { width: 18px; height: 18px; }
+  html.tk-compact .tk-searchclear .tk-ico { width: 11px !important; height: 11px !important; }
+  /* rows: the three children by their hooks (.tk-rowtitle / .tk-rowsnip / .tk-rowmeta), never
+     by position. Option D phase 2 moved the rows' inline styles out; the desk's look is in
+     noet-desk.css scoped to html:not(.tk-compact), so the phone's row is all here. */
+  html.tk-compact .tk-listscroll { padding: 4px 8px 8px; }
+  html.tk-compact .tk-listitem { padding: 13px 14px; border-radius: 10px; margin-bottom: 3px; cursor: pointer; }
+  html.tk-compact .tk-listitem[data-on="1"] { background: var(--sel, rgba(203,166,247,.16)); }
+  @media (hover: hover) { html.tk-compact .tk-listitem:hover { background: var(--hover, rgba(128,128,128,.08)); } }
+  /* list text (polish #6): titles one clear step bolder; preview + date moved toward --text
+     so they read on light flavours (latte's --dim/--faint are ~3:1 / ~2:1 on --panel).
+     Mixed from the theme's own variables, so every flavour keeps its palette. */
+  html.tk-compact .tk-rowtitle { font-size: 16.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 3px; color: var(--text, #cdd6f4); }
+  html.tk-compact .tk-listitem[data-on="1"] .tk-rowtitle { color: var(--accent-ink, #cba6f7); }
+  html.tk-compact .tk-rowsnip { font-size: 14px; line-height: 1.45; height: 2.9em; overflow: hidden; color: color-mix(in srgb, var(--dim, #a6adc8) 45%, var(--text, #cdd6f4)); }
+  html.tk-compact .tk-rowmeta { font-size: 12.5px; margin-top: 6px; display: flex; gap: 8px; min-height: 1lh;   /* one line tall even when empty (an undated note has no date) */ color: color-mix(in srgb, var(--faint, #6c7086) 20%, var(--dim, #a6adc8)); }
+  /* the note's own emoji / favicon; the phone shows no star, no dot and no parent path */
+  html.tk-compact .dk-rowico { display: inline-block; vertical-align: -3px; margin-right: 5px; }
+  html.tk-compact .dk-rowemoji { margin-right: 5px; }
+  html.tk-compact .dk-rowstar, html.tk-compact .dk-tagup, html.tk-compact .dk-tagsep { display: none; }
+  html.tk-compact .dk-rowtag { display: inline; }
+  html.tk-compact .dk-tagleaf { opacity: .7; }
+  /* ---- row swipe actions (noet-compact.js): pan-y leaves vertical scrolling to the
+     browser and hands horizontal drags to JS; the list never scrolls sideways. ---- */
+  html.tk-compact .tk-listitem { touch-action: pan-y; -webkit-user-select: none; user-select: none; will-change: transform; }
+  html.tk-compact .tk-listscroll { overflow-x: hidden !important; }
+  html.tk-compact .tk-swipeact {
+    position: fixed; z-index: 50; display: none; overflow: hidden; border-radius: 10px;
+    align-items: stretch; box-sizing: border-box;
+  }
+  html.tk-compact .tk-swipeact button {
+    flex: 1; min-width: 0; border: none; background: transparent; color: inherit; font: inherit; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 8px;
+    font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  }
+  html.tk-compact .tk-swipeact .tk-ico { width: 22px; height: 22px; }
+  /* fixed colours, readable on every flavour: dark ink on amber (~9:1), white on blue (~5:1) */
+  html.tk-compact .tk-swipeact[data-side="fav"] { background: #f59e0b; color: #1c1917; }
+  html.tk-compact .tk-swipeact[data-side="arch"] { background: #2563eb; color: #ffffff; }
+  html.tk-compact .tk-swipeact[data-full="1"] button { font-size: 13.5px; }
+  .tk-ico-star { --ico:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M12%202l3.09%206.26L22%209.27l-5%204.87%201.18%206.88L12%2017.77l-6.18%203.25L7%2014.14%202%209.27l6.91-1.01L12%202z'/%3E%3C/svg%3E"); }
+  .tk-ico-staroff { --ico:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M12%202l3.09%206.26L22%209.27l-5%204.87%201.18%206.88L12%2017.77l-6.18%203.25L7%2014.14%202%209.27l6.91-1.01L12%202z'/%3E%3Cpath%20d='M2%202l20%2020'/%3E%3C/svg%3E"); }
+  .tk-ico-archive { --ico:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='20'%20height='5'%20x='2'%20y='3'%20rx='1'/%3E%3Cpath%20d='M4%208v11a2%202%200%200%200%202%202h12a2%202%200%200%200%202-2V8'/%3E%3Cpath%20d='M10%2012h4'/%3E%3C/svg%3E"); }
+  .tk-ico-unarchive { --ico:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='20'%20height='5'%20x='2'%20y='3'%20rx='1'/%3E%3Cpath%20d='M4%208v11a2%202%200%200%200%202%202h2'/%3E%3Cpath%20d='M20%208v11a2%202%200%200%201-2%202h-2'/%3E%3Cpath%20d='m9%2015%203-3%203%203'/%3E%3Cpath%20d='M12%2012v9'/%3E%3C/svg%3E"); }
+  #__x-toasts .tk-undo { margin-left: 12px; border: none; background: transparent; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 0; }
+  html.tk-compact .tk-listfoot {
+    flex: none; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box;
+    min-height: 38px; padding: 0 14px env(safe-area-inset-bottom); border-top: 1px solid var(--border, #313244);
+    font-size: 12.5px; color: var(--mute, #82869e);   /* phase 7: --faint was 2.4:1 here on light themes */
+  }
+
+  /* ---- editor ---- */
+  html.tk-compact .tk-edhead {
+    display: flex !important; align-items: center; gap: 2px; flex: none; order: 0;
+    padding: calc(env(safe-area-inset-top) + 4px) 6px 4px;
+    background: var(--panel, #181825); border-bottom: 1px solid var(--border, #313244);
+  }
+  /* editor header: back / archive / new, all outline icons (same set as the rail + search bar) */
+  html.tk-compact .tk-edact {
+    width: 44px; height: 44px; border: none; border-radius: 10px; background: transparent; cursor: pointer;
+    color: var(--dim, #a6adc8); display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  html.tk-compact .tk-edact:active { background: var(--hover, rgba(128,128,128,.18)); }
+  html.tk-compact .tk-edact .tk-ico { width: 22px; height: 22px; }
+  html.tk-compact .tk-back .tk-ico { width: 26px; height: 26px; }
+  html.tk-compact .tk-scroll { order: 1; }
+  /* formatting toolbar: one scrollable row at the bottom of the pane (above the keyboard) */
+  html.tk-compact .tk-toolbar {
+    order: 2; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)) !important;
+    background: var(--panel, #181825); border-top: 1px solid var(--border, #313244);
+  }
+  html.tk-compact.tk-kb .tk-toolbar { padding-bottom: 6px !important; }
+  html.tk-compact .tk-pill {
+    flex-wrap: nowrap !important; overflow-x: auto; justify-content: flex-start;
+    width: 100%; box-sizing: border-box; padding: 2px 4px !important; scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  html.tk-compact .tk-pill::-webkit-scrollbar { display: none; }
+  html.tk-compact .tk-pill button { min-width: 44px !important; height: 44px !important; font-size: 16px !important; flex: none !important; }
+  html.tk-compact .tk-editor [data-pop="colors"] { top: auto !important; bottom: 76px; }
+  html.tk-compact .tk-edinner { padding: 18px 18px 120px !important; }
+  /* >=16px: readable, and iOS does not zoom on focus */
+  html.tk-compact #ed { font-size: max(16px, var(--edsize, 17px)) !important; min-height: 40vh !important; }
+  html.tk-compact #title { font-size: calc(max(16px, var(--edsize, 17px)) * 1.55) !important; }
+  html.tk-compact input, html.tk-compact textarea, html.tk-compact select { font-size: 16px !important; }
+
+  /* ---- the ⇄ Clipboard (Option D phase 5): its card tops the list (.dk-clip, noet-desk.css,
+     at touch sizes here); on its note the Clipboard's eyebrow is shown — what it is, Attach,
+     Clear, ⋯ — which took over from the retired floating #__x-chip. Archive and AI cleanup
+     make no sense for it and leave the header / the bar. No drop tray on the phone. ---- */
+  html.tk-compact .dk-clip { margin: 0 0 6px; padding: 13px 14px; }
+  html.tk-compact .dk-clipname { font-size: 16.5px; }
+  html.tk-compact .dk-clipsnip { font-size: 14px; }
+  html.tk-compact .dk-clipstate { font-size: 12.5px; }
+  html.tk-compact .dk-clipfix { margin: -12px -8px -12px auto; padding: 12px 8px; }   /* a 44px target in a 18px line */
+  html.tk-compact .dk-stage[data-clip="1"] .tk-edarch, html.tk-compact .dk-stage[data-clip="1"] .dk-tbai { display: none; }
+  html.tk-compact .dk-stage[data-clip="1"] .dk-eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 6px; margin: 0 0 16px; }
+  html.tk-compact .dk-stage[data-clip="1"] .dk-cliplock { flex: 1 1 100%; white-space: normal; font-size: 13px; }
+  html.tk-compact .dk-stage[data-clip="1"] .dk-cliplink { min-height: 36px; padding: 0 6px; }
+  html.tk-compact .dk-stage[data-clip="1"] .dk-eyebrow .dk-chipbtn { height: 40px; padding: 0 14px 0 12px; font-size: 14px; }
+  html.tk-compact .dk-stage[data-clip="1"] .dk-eyebrow .dk-qbtn { width: 44px; height: 44px; }
+  /* its ⋯ menu (the sheet's menu, reached only from the Clipboard on the phone): 44px rows */
+  html.tk-compact .dk-menu .dk-mitem { min-height: 44px; font-size: 15px; }
+}

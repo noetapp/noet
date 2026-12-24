@@ -1,0 +1,43 @@
+# noet web app + your own sync relay.   From the repo root:
+#   docker compose -f docker/compose.yaml up -d --build
+# or, from this folder:  docker compose up -d --build
+name: noet
+services:
+  noet:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: noet-web
+    restart: unless-stopped
+    ports:
+      # this computer only, by default; put HTTPS in front (docs/guide/self-host.md)
+      - "${NOET_BIND:-127.0.0.1}:${NOET_PORT-8080}:80"
+    volumes:
+      - noet-data:/data
+    environment:
+      - NOET_RELAY_MAX_LIBRARIES
+      - NOET_RELAY_LIBRARY_MAX_MB
+      - NOET_RELAY_FILE_MAX_MB
+      - NOET_RELAY_RETENTION_DAYS
+  # AI agents, off unless asked for (--profile mcp). Pairing and client setup: mcp/README.md
+  mcp:
+    profiles: [mcp]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: mcp
+    image: noet-mcp
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - noet
+    # shares the server's network, so it reaches the relay on loopback without HTTPS
+    network_mode: "service:noet"
+    volumes:
+      - noet-mcp:/mcp-data
+    environment:
+      - NOET_RELAY_URL=${NOET_MCP_RELAY_URL-http://127.0.0.1}
+      - NOET_DEVICE_NAME=${NOET_MCP_DEVICE_NAME:-Agents (MCP)}
+volumes:
+  noet-data:
+  noet-mcp:

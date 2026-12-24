@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>noet</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<!-- A note in its own window (2026-11-05). READ-ONLY BY CONSTRUCTION: this page loads no app
+     script (no store, no Web Lock, no sync), so it can never write the library or take the store
+     from the noet window. Everything it shows comes from that window over BroadcastChannel
+     'noet-pop' (noet-extras.js PopOut has the protocol). Its Large images follow this window's
+     width; a thumbnail opens up in place on a click, here only. -->
+<style>
+  @font-face { font-family: 'Nunito'; font-style: normal; font-weight: 200 1000; font-display: swap; src: url('./nunito-latin-wght-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Nunito'; font-style: italic; font-weight: 200 1000; font-display: swap; src: url('./nunito-latin-wght-italic.woff2') format('woff2'); }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh; background: var(--sheet-bg, #fdfcf9); color: var(--text-2, #3d3a33);
+    font-family: var(--appfont, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* the bar: what this window is (one plain line) and the way back to editing */
+  .bar {
+    position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; min-height: 46px;
+    padding: 0 clamp(14px, 4vw, 44px); box-sizing: border-box; background: var(--sheet-bg, #fdfcf9);
+    border-bottom: 1px solid var(--line, rgba(27,26,22,.08)); font-size: 12.5px; color: var(--mute, #6f6b60);
+  }
+  .st { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .st span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--mute, #8a857a); }
+  body[data-state="live"] .dot { background: var(--ok, #3f8f55); }
+  body[data-state="off"] .dot { background: var(--warn, #c98a1b); }
+  .edit {
+    flex: none; display: inline-flex; align-items: center; gap: 7px; height: 30px; margin: 0; padding: 0 12px 0 10px;
+    border: 1px solid var(--chip-line, rgba(27,26,22,.12)); border-radius: 8px; background: var(--chip-bg, transparent);
+    color: var(--text, #1b1a16); font: var(--chip-weight, 500) 12.5px/1 var(--appfont, system-ui, sans-serif); cursor: pointer;
+  }
+  .edit:hover { background: var(--fill-2, rgba(27,26,22,.06)); }
+  .edit:focus-visible { outline: 2px solid var(--accent-deep, #b7791f); outline-offset: 2px; }
+  .edit svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  body:not([data-state="live"]) .edit { display: none; }
+  /* the page fills the window: the reader sets the width, and Large pictures follow it */
+  .page { padding: 30px clamp(18px, 5vw, 56px) 72px; }
+  #title {
+    margin: 0 0 20px; color: var(--text, #1b1a16); font-family: var(--edfont, 'Source Serif 4', Charter, Georgia, serif);
+    font-size: calc(var(--pop-size, 17px) * 1.7); font-weight: 700; letter-spacing: -.02em; line-height: 1.18; overflow-wrap: anywhere;
+  }
+  #title:empty { display: none; }
+  .empty { margin: 48px 0; color: var(--mute, #6f6b60); font-size: 14px; }
+  #body {
+    font-family: var(--edfont, 'Source Serif 4', Charter, Georgia, serif); font-size: var(--pop-size, 17px); line-height: 1.68;
+    color: var(--text-2, #3d3a33); overflow-wrap: break-word;
+  }
+  #body > :first-child { margin-top: 0; }
+  #body p, #body div { margin: 0 0 .15em; }
+  #body h1, #body h2, #body h3, #body h4 { color: var(--text, #1b1a16); font-weight: 600; line-height: 1.3; }
+  #body h1 { font-size: 1.6em; margin: 1.1em 0 .4em; letter-spacing: -.01em; }
+  #body h2 { font-size: 1.35em; margin: 1.1em 0 .45em; }
+  #body h3 { font-size: 1.12em; margin: 1em 0 .35em; }
+  #body ul, #body ol { margin: .35em 0 .6em; padding-left: 2em; }
+  #body li + li { margin-top: 6px; }
+  #body ol > li::marker { color: var(--accent-ink, #8a5a12); font-variant-numeric: tabular-nums; }
+  #body ul > li::marker { color: var(--accent-deep, #b7791f); }
+  #body blockquote { margin: .6em 0; padding: .1em 0 .1em 1em; border-left: 3px solid var(--accent-deep, #b7791f); color: var(--quote-fg, #5d5a50); font-style: italic; }
+  #body pre { margin: .7em 0; padding: .85em 1em; border-radius: 10px; background: var(--code-bg, rgba(27,26,22,.05)); border: 1px solid var(--line, rgba(27,26,22,.08)); color: var(--text, #1b1a16); font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: .86em; line-height: 1.55; white-space: pre-wrap; overflow-x: auto; }
+  #body code { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: .88em; padding: .1em .35em; border-radius: 5px; background: var(--fill-2, rgba(27,26,22,.06)); color: var(--text, #1b1a16); }
+  #body pre code { background: none; padding: 0; }
+  #body hr { border: none; border-top: 1px solid var(--line-2, rgba(27,26,22,.12)); margin: 1.2em 0; }
+  #body mark { border-radius: 3px; padding: .05em .1em; }
+  #body a { color: var(--accent-ink, #8a5a12); text-decoration: none; }
+  #body a:hover { text-decoration: underline; }
+  #body table { border-collapse: collapse; margin: .7em 0; font-size: .88em; max-width: 100%; }
+  #body td, #body th { border: 1px solid var(--line-2, rgba(27,26,22,.12)); padding: 4px 9px; vertical-align: top; text-align: left; }
+  #body th { background: var(--fill-1, rgba(27,26,22,.04)); color: var(--text, #1b1a16); font-weight: 600; }
+  /* pictures: a thumbnail (the note's default) opens up in place on a click — in this window only;
+     Large is the full width of the text, never past its own pixels, and follows the window */
+  #body img[data-noet-att] {
+    max-width: 100%; max-height: 132px; width: auto; height: auto; vertical-align: bottom; margin: 4px 6px 4px 0;
+    border-radius: 8px; border: 1px solid var(--line-2, rgba(27,26,22,.12)); cursor: zoom-in;
+  }
+  #body img[data-noet-size="large"], #body img[data-noet-att][data-pz="1"] { display: block; box-sizing: border-box; max-height: none; margin: 12px 0 14px; }
+  #body img[data-pz="1"] { cursor: zoom-out; }
+  #body img[data-noet-size="large"] { cursor: default; }
+  #body .chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px; border: 1px solid var(--line-2, rgba(27,26,22,.12)); border-radius: 8px; font-family: var(--appfont, system-ui, sans-serif); font-size: .78em; color: var(--text-2, #3d3a33); }
+  @media (prefers-reduced-motion: no-preference) { #body { transition: opacity .12s ease; } }
+</style>
+</head>
+<body data-state="wait">
+<div class="bar" role="banner">
+  <div class="st" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="st">Waiting for noet…</span></div>
+  <button class="edit" id="edit" type="button" title="Bring the noet window forward on this note"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1-4L16 5a2 2 0 0 1 3 3L8.5 18.5z"/><path d="M14 7l3 3"/></svg><span>Edit in noet</span></button>
+</div>
+<main class="page">
+  <h1 id="title"></h1>
+  <div id="body"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var id = '';
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+  var $ = function (s) { return document.querySelector(s); };
+  var urls = {};          // attachment id -> this window's own object URL for its bytes
+  var last = null;        // the newest copy shown
+  var heard = 0;          // when the noet window last spoke about this note
+  var ch = null;
+  var start = Date.now();
+  var say = function (state, words) { document.body.setAttribute('data-state', state); $('#st').textContent = words; };
+  var empty = function (words) { $('#title').textContent = ''; $('#body').innerHTML = ''; var p = document.createElement('p'); p.className = 'empty'; p.textContent = words; $('#body').appendChild(p); };
+  if (!id || typeof BroadcastChannel !== 'function') { say('off', 'Nothing to show'); empty('Open a note in noet and choose Open in new window.'); return; }
+
+  /* the note's html comes from the user's own library (the same text the editor shows), but this
+     window still drops anything that runs or loads a page: scripts, frames, handlers, js: links */
+  /* svg/math go whole: their <a xlink:href>, <animate>/<set> and foreign-content parsing all bypass
+     an HTML-only check (a security review proved an svg javascript: link ran here, 2026-11-05) */
+  var DROP = 'script,style,iframe,frame,object,embed,link,meta,base,form,input,textarea,select,button,svg,math,template,noscript';
+  /* url attributes are judged by the browser's OWN url parser (it drops tab/CR/LF inside the
+     scheme, so "java&#9;script:" is javascript:) against an ALLOWLIST of schemes; every other
+     attribute gets the same normalisation before a script-scheme check */
+  var URLATTR = { href: 1, src: 1, action: 1, formaction: 1, 'xlink:href': 1, poster: 1, background: 1, cite: 1, data: 1, ping: 1 };
+  var OKSCHEME = { 'http:': 1, 'https:': 1, 'mailto:': 1, 'tel:': 1 };
+  var squash = function (v) { return String(v).replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, ''); };
+  function urlOk(el, n, v) {
+    var s = squash(v);
+    if (el.tagName === 'IMG' && n === 'src' && /^data:image\//i.test(s)) return true;
+    if (s === '' || s.charAt(0) === '#') return true;
+    try { return !!OKSCHEME[new URL(v, location.href).protocol]; } catch (e) { return false; }
+  }
+  var scripty = function (v) { return /^(javascript|vbscript|data):/i.test(squash(v)); };
+  function clean(root) {
+    Array.prototype.forEach.call(root.querySelectorAll(DROP), function (el) { el.remove(); });
+    Array.prototype.forEach.call(root.querySelectorAll('*'), function (el) {
+      /* anything not a plain HTML element (a namespaced leftover) is dropped too */
+      if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') { el.remove(); return; }
+      Array.prototype.slice.call(el.attributes).forEach(function (a) {
+        var n = a.name.toLowerCase();
+        if (n.indexOf('on') === 0 || n === 'contenteditable' || n === 'srcset') { el.removeAttribute(a.name); return; }
+        /* url attributes: allowlisted schemes only; any other attribute: no script scheme */
+        if (URLATTR[n] ? !urlOk(el, n, a.value) : scripty(a.value)) el.removeAttribute(a.name);
+      });
+      if (el.tagName === 'IMG' && attOf(el) !== null) { el.removeAttribute('style'); el.removeAttribute('src'); }
+      if (el.tagName === 'A') {
+        var href = el.getAttribute('href') || '';
+        if (ATT_NS.some(function (p) { return el.hasAttribute(p + 'att-link'); }) || /^#att-/.test(href)) {
+          var c = document.createElement('span'); c.className = 'chip'; c.textContent = el.textContent; c.title = 'An attachment: open it in noet';
+          el.replaceWith(c);
+        } else if (el.hasAttribute('href')) { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); }
+      }
+    });
+  }
+
+  /* the attribute namespaces of an inline attachment (noet-extras.js ATT_NS): the first present is read */
+  var ATT_NS = [
+    'data-noet-',
+  ];
+  function nsOf(el) { return ATT_NS.filter(function (p) { return el.hasAttribute(p + 'att'); })[0]; }
+  function attOf(el) { var p = nsOf(el); return p ? el.getAttribute(p + 'att') : null; }
+  function attSel(tag) { return ATT_NS.map(function (p) { return tag + '[' + p + 'att]'; }).join(','); }
+  function isLarge(el) { return el.getAttribute(nsOf(el) + 'size') === 'large'; }
+  /* an older app resizes only the attribute it knows: the styles must see one answer */
+  function settle(img) { var on = isLarge(img); ATT_NS.forEach(function (p) { if (on && img.hasAttribute(p + 'att')) img.setAttribute(p + 'size', 'large'); else img.removeAttribute(p + 'size'); }); }
+
+  function render(m) {
+    var root = document.documentElement;
+    root.setAttribute('style', m.css || '');
+    root.style.setProperty('--pop-size', (m.size || 17) + 'px');
+    document.body.style.background = getComputedStyle(root).getPropertyValue('--sheet-bg') || '';
+    document.title = (m.title || 'Untitled') + ' — noet';
+    $('#title').textContent = m.title || 'Untitled';
+    var doc = new DOMParser().parseFromString('<div id="x">' + (m.html || '') + '</div>', 'text/html');
+    var x = doc.getElementById('x');
+    clean(x);
+    var body = $('#body');
+    var zoomed = {};
+    Array.prototype.forEach.call(body.querySelectorAll('img[data-pz="1"]'), function (i) { zoomed[attOf(i)] = 1; });
+    var kids = Array.prototype.map.call(x.childNodes, function (n) { return document.importNode(n, true); });
+    body.replaceChildren.apply(body, kids);
+    Array.prototype.forEach.call(body.querySelectorAll(attSel('img')), function (img) {
+      var a = attOf(img);
+      settle(img);
+      if (urls[a]) img.src = urls[a];
+      if (zoomed[a]) img.setAttribute('data-pz', '1');
+    });
+    if (!body.textContent.trim() && !body.querySelector('img')) { var p = document.createElement('p'); p.className = 'empty'; p.textContent = 'This note is empty.'; body.appendChild(p); }
+    live(m);
+  }
+  function live(m) {
+    say('live', m.archived ? 'Read only · archived · follows your edits in noet' : 'Read only · follows your edits in noet');
+  }
+
+  ch = new BroadcastChannel('noet-pop');
+  var want = function () { ch.postMessage({ t: 'want', id: id, have: Object.keys(urls) }); };
+  ch.onmessage = function (e) {
+    var m = e.data || {};
+    if (m.t === 'hello') { want(); return; }
+    if (m.id !== id) return;
+    heard = Date.now();
+    if (m.t === 'gone') { say('off', 'This note was deleted in noet'); return; }
+    if (m.t === 'here') { if (last) live(last); return; }
+    if (m.t !== 'note') return;
+    var files = m.files || {};
+    Object.keys(files).forEach(function (k) {
+      if (urls[k]) return;
+      /* an SVG opened as a document runs its script, and a blob: URL is this origin: data: has none */
+      if (files[k].type !== 'image/svg+xml') { urls[k] = URL.createObjectURL(files[k]); return; }
+      var r = new FileReader();
+      r.onload = function () {
+        urls[k] = r.result;
+        Array.prototype.forEach.call(document.querySelectorAll(ATT_NS.map(function (p) { return '#body img[' + p + 'att="' + CSS.escape(k) + '"]'; }).join(',')), function (i) { i.src = r.result; });
+      };
+      r.readAsDataURL(files[k]);
+    });
+    if (last && m.updated < last.updated) return;   // an older copy (a second, read-only noet tab's)
+    last = m;
+    render(m);
+  };
+  want();
+  /* is the noet window still there? it answers each beat; quiet for 25 s = closed or reloading */
+  setInterval(function () { ch.postMessage({ t: 'beat', id: id }); }, 8000);
+  setInterval(function () {
+    if (!last) { if (Date.now() - start > 4000) { say('off', 'noet is not open'); empty('Open noet in a tab or window to show this note here.'); } return; }
+    if (Date.now() - heard > 25000) say('off', 'noet is closed, so this copy is not updating');
+  }, 2000);
+  window.addEventListener('pagehide', function () { try { ch.postMessage({ t: 'bye', id: id }); } catch (e) {} });
+
+  /* a thumbnail opens up to the width of the text, here only; again to close it */
+  $('#body').addEventListener('click', function (e) {
+    var img = e.target.closest && e.target.closest(attSel('img'));
+    if (!img || isLarge(img)) return;
+    if (img.getAttribute('data-pz') === '1') img.removeAttribute('data-pz'); else img.setAttribute('data-pz', '1');
+  });
+  $('#edit').addEventListener('click', function () {
+    ch.postMessage({ t: 'edit', id: id });
+    try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>

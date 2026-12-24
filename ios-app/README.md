@@ -1,0 +1,16 @@
+# noet for iPhone and iPad
+
+A Capacitor 8 shell around `../source-app`, with no fork of the app's logic. You need a Mac, Xcode, pnpm and,
+for a real device, an Apple developer account.
+
+```sh
+cd ios-app
+pnpm install
+scripts/build-ios.sh sim                               # build, install and launch in a simulator
+TEAM_ID=<your team> scripts/build-ios.sh device        # a signed build; add --install DEVICE_ID=<id>
+```
+
+`scripts/stage-web.sh` copies the files in `source-app/bundle-files.txt` into `www/`. The app uses
+`source-app/sync-config.js` (sync off) unless `NOET_SYNC_CONFIG=<file>` names another one.
+
+Set your own bundle identifier in Xcode before signing.

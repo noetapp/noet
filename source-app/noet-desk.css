@@ -1,0 +1,1477 @@
+/* noet-desk.css — the desktop "writing desk" look (Option D plan §4.1).
+   NOET_DESK_V1
+
+   Markup in Notes.dc.html carries classes; this file carries the look. Colours, weights and
+   the few sizes that differ between themes are ROLE TOKENS written by applyVars() from
+   noet-theme.js — there is no "is this light?" test anywhere in here. State comes from
+   data-* attributes ('1' / '0', a mode name) and custom properties (--dot, --indent) that
+   renderVals() supplies.
+
+   Phase 1 built the frame (rail / index / stage columns), the full sidebar and the 60px icon
+   rail; phase 2 the note index (head, day groups, rows); phase 3 the stage (the desk, tabs,
+   the sheet with its eyebrow, the docked formatting bar, the gutter and the sheet's menus).
+   The stage's unscoped "base" rules are the editor's old inline styles: they are what the
+   phone still shows. Its desk look is scoped to html:not(.tk-compact).
+
+   Rules:
+   - dk-* classes are this file's. tk-* classes are HOOKS the phone layer
+     (noet-compact.css), the iOS probes and the tests select on — never restyle by renaming one.
+   - noet-compact.css loads after this file and overrides it under html.tk-compact.
+   - No style-hover on an element this file styles: style-hover compiles to !important. */
+
+/* ================= frame ================= */
+/* a touch desk (iPad) with the software keyboard up: the app box = the visual viewport, so the
+   docked formatting bar at the sheet's foot sits on the keyboard instead of behind it.
+   html.tk-deskkb and --tk-vvh/--tk-vvt are written by noet-compact.js viewport(). The
+   !important beats .tk-root's inline height:100vh. */
+html.tk-deskkb:not(.tk-compact) .tk-root {
+  position: fixed; left: 0; right: 0; top: var(--tk-vvt, 0px); height: var(--tk-vvh, 100vh) !important;
+}
+.dk-rail, .dk-rail *, .dk-list, .dk-listhead, .dk-listhead * { box-sizing: border-box; }
+
+.dk-rail {
+  position: relative; flex: none; display: flex; flex-direction: column;
+  padding: 18px 12px 12px;
+  background: var(--rail-bg, #11111b); border-right: 1px solid var(--rail-line, rgba(205,214,244,.07));
+  color: var(--rail-text, #cdd6f4); font-size: 14px; line-height: 1.45;
+  -webkit-user-select: none; user-select: none;
+}
+.dk-rail[data-mode="icons"] { align-items: center; gap: 2px; padding: 16px 0 12px; }
+
+.dk-list {
+  width: 340px; flex: none; display: flex; flex-direction: column;
+  background: var(--index-bg, #181825); border-right: 1px solid var(--line, rgba(205,214,244,.07));
+}
+/* the index gives way before the sheet does (plan G4) */
+@media (max-width: 1180px) { .dk-list { width: 300px; } }
+@media (max-width: 900px) { .dk-list { width: 270px; } }
+
+.dk-listhead { flex: none; display: flex; align-items: center; gap: 8px; padding: 22px 12px 10px 22px; }
+.dk-viewname {
+  flex: 0 1 auto; min-width: 0; margin: 0;
+  font-family: var(--serif, Georgia, serif); font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em;
+  color: var(--text, #cdd6f4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ================= note index (phase 2) =================
+   The index's DESK look. Row, head and header rules are scoped to html:not(.tk-compact): the
+   phone renders the same markup with its own look (noet-compact.css) and must not inherit a
+   grid, a serif title or a hidden date from here. Unscoped rules are structure both share.
+
+   Row contract (Notes.dc.html): .tk-listitem has three element children in DOM order —
+   .tk-rowtitle, .tk-rowsnip, .tk-rowmeta. The desk draws the first, or the first two (Settings ›
+   Note list, data-rows on .dk-list); the meta child (date + folder tag) is the phone's and is
+   never moved into the title child. */
+.dk-listscroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.dk-day, .dk-listfoot, .dk-emptybtn { display: none; }        /* desk-only / phone-only pieces */
+
+html:not(.tk-compact) .dk-listhead { align-items: baseline; padding: 22px 18px 10px 22px; }
+.dk-viewcount {
+  flex: 1 0 auto; font-size: 13px; color: var(--mute, #82869e); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+html:not(.tk-compact) .dk-sort {
+  flex: none; align-self: center; display: inline-flex; align-items: center; gap: 5px;
+  margin: -5px -6px -5px 0; padding: 5px 6px; border: 0; border-radius: 7px; background: none;
+  font: inherit; font-size: 12px; line-height: 1.2; color: var(--mute, #82869e); cursor: pointer; white-space: nowrap;
+}
+.dk-sort .dk-ic { width: 14px; height: 14px; }
+html:not(.tk-compact) .dk-sort:hover { background: var(--fill-1, rgba(205,214,244,.05)); color: var(--text, #cdd6f4); }
+html:not(.tk-compact) .dk-sort:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 1px; }
+
+html:not(.tk-compact) .dk-listscroll { padding: 2px 10px 16px; }
+/* No scrollbars on the desk's three long scrollers: the index, the note and the sidebar's
+   folder list (2026-10-03: "the scrollbars on the note list and the note itself need to be
+   removed"). They still scroll by wheel, trackpad and keyboard; only the bar is gone. The app's
+   9px ::-webkit-scrollbar was drawn INSIDE the scroller and the index reserved its room with
+   `overflow-y: scroll` + a 1px right padding. With no bar the rows are 10px from both edges
+   again. The phone keeps its own (overlay) scrollbars. */
+html:not(.tk-compact) .dk-listscroll, html:not(.tk-compact) .dk-scroll, html:not(.tk-compact) .dk-railbody { scrollbar-width: none; }
+html:not(.tk-compact) .dk-listscroll::-webkit-scrollbar, html:not(.tk-compact) .dk-scroll::-webkit-scrollbar,
+html:not(.tk-compact) .dk-railbody::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* day headers: small caps, a hairline to the edge. Each sticks while ITS day scrolls by (the
+   rows no longer carry a date) — it is inside its .dk-dayset, so the next day pushes it out
+   instead of piling up on it. The index colour is behind it; the side shadows cover the
+   selected row's 1px ring as it passes underneath. */
+html:not(.tk-compact) .dk-day {
+  position: sticky; top: -9px; z-index: 2;
+  display: flex; align-items: center; gap: 10px; padding: 16px 12px 5px;
+  background: var(--index-bg, #181825); box-shadow: -2px 0 0 var(--index-bg, #181825), 2px 0 0 var(--index-bg, #181825);
+  font-size: 10.5px; font-weight: 600; line-height: 1.45; letter-spacing: var(--label-track, 0.09em); text-transform: uppercase;
+  color: var(--mute, #82869e);
+}
+.dk-daylabel { flex: none; white-space: nowrap; }
+.dk-dayrule { flex: 1 1 auto; height: 1px; background: var(--line, rgba(205,214,244,.07)); }
+
+/* rows (2026-10-03: "the note list needs to be cleaned up"): the title has the row's whole
+   width and up to two lines; with "Title and one line" the preview is one line under it. The
+   folder tag line under the preview (2026-10-03 to 2026-11-15) is gone: a row is the title and
+   one line at most (2026-11-15). */
+html:not(.tk-compact) .dk-irow {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-items: baseline;
+  padding: 10px 12px 11px; border-radius: 10px; cursor: pointer; outline: none;
+  -webkit-user-select: none; user-select: none;
+}
+/* 1,570 rows and no virtualisation: rows off screen skip layout and paint until they near the
+   viewport (39px = a one-line title alone; "Title and one line" says 63px below; `auto`
+   remembers the real height once seen).
+   Not the selected row: the containment this implies clips paint to the box, and its ring
+   (--sel-box, Honey) is drawn OUTSIDE the box. */
+html:not(.tk-compact) .dk-irow:not([data-on="1"]) { content-visibility: auto; contain-intrinsic-size: auto 39px; }
+html:not(.tk-compact) .dk-irow:hover { background: var(--fill-1, rgba(205,214,244,.05)); }
+html:not(.tk-compact) .dk-irow[data-on="1"] { background: var(--sel-bg, rgba(205,214,244,.07)); box-shadow: var(--sel-box, none); }
+/* the selection bar is a MARKER, so accent-deep (raw accent is about 2:1 on light paper) */
+html:not(.tk-compact) .dk-irow[data-on="1"]::before {
+  content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: var(--sel-bar, 2px); border-radius: 2px;
+  background: var(--accent-deep, #cba6f7);
+}
+html:not(.tk-compact) .dk-irow:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: -2px; }
+
+html:not(.tk-compact) .dk-rowtitle {
+  grid-area: 1 / 1; min-width: 0; display: flex; align-items: baseline; gap: 10px;
+  font-family: var(--serif, Georgia, serif); font-size: var(--row-title, 13.5px); font-weight: 600; line-height: 1.3; color: var(--text, #cdd6f4);
+}
+html:not(.tk-compact) .dk-irow[data-on="1"] .dk-rowtitle { color: var(--sel-title, #cba6f7); font-weight: var(--sel-weight, 600); }
+.dk-rowname { min-width: 0; }
+/* two lines, then an ellipsis: a video's title ("Jev's CRAZY USE CASES & TOOLS WHERE YOU CAN…")
+   is the note's name, and one line cut most of them at 30 characters */
+html:not(.tk-compact) .dk-rowname {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+/* a note's own emoji / favicon, as the app has always shown it (6px from the title), and the
+   star: on the title's FIRST line when it wraps. Both are sized in the title's em (the line box
+   is 1.3em) so they keep their place at every Note list text size. */
+.dk-rowico { flex: none; width: 15px; height: 15px; border-radius: 3px; }
+html:not(.tk-compact) .dk-rowico { align-self: flex-start; width: 1em; height: 1em; margin: .15em -4px 0 0; }
+html:not(.tk-compact) .dk-rowemoji { flex: none; margin-right: -4px; font-family: var(--sans, system-ui, sans-serif); font-size: .9em; line-height: 1; }
+/* favourite: a small filled star right after the title (it stays when the title truncates) */
+html:not(.tk-compact) .dk-rowstar {
+  flex: none; align-self: flex-start; margin-top: .3em; width: .7em; height: .7em;
+  fill: var(--accent, #cba6f7); stroke: var(--accent-deep, #cba6f7); stroke-width: 1.6; stroke-linejoin: round;
+}
+
+/* the preview is ONE line (2026-11-15: "remove 2nd row text"): enough to tell two notes
+   with similar names apart, and the list shows more notes per screen */
+html:not(.tk-compact) .dk-rowsnip {
+  grid-area: 2 / 1; margin-top: 3px; font-size: var(--row-snip, 12.5px); line-height: 1.48; color: var(--text-3, #9399b2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+html:not(.tk-compact) .dk-rowsnip[data-empty="1"] { font-style: italic; }
+
+/* the meta child (date + folder tag) is the phone's row line; the desk draws neither. The day
+   header carries the date and the open note's eyebrow its folder. The tag's shared structure
+   (its flex parts) below is the phone's too. */
+html:not(.tk-compact) .dk-rowmeta { display: none; }
+.dk-rowtag { min-width: 0; display: flex; align-items: baseline; gap: 5px; }
+.dk-tagup, .dk-tagleaf { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dk-tagup { flex: 0 1000 auto; }   /* the parents shrink first. (A 2.4em floor here left a gap after a short parent: "AI   › Youtube") */
+.dk-tagleaf { flex: 0 1 auto; }
+.dk-tagsep { flex: none; color: var(--faint, #6c7086); }
+
+/* What a row shows (2026-11-15: "for the note list I only want the title to be displayed by
+   default. Let the user turn on title only or title with one extra row of text"). Settings › Note
+   list writes data-rows on .dk-list: "title" (the default) = the title alone, a tighter row;
+   "line" = the title and the one-line preview above. The DOM keeps all three children either way
+   (the row contract). The phone's list is noet-compact.css and ignores this. */
+html:not(.tk-compact) .dk-list[data-rows="title"] .dk-rowsnip { display: none; }
+html:not(.tk-compact) .dk-list[data-rows="title"] .dk-irow { padding: 9px 12px 10px; }
+html:not(.tk-compact) .dk-list[data-rows="title"] .dk-irow[data-on="1"]::before { top: 10px; bottom: 10px; }
+/* the off-screen guess follows the text size: padding + the title's line (+ 3px and the preview's) */
+html:not(.tk-compact) .dk-list[data-rows="title"] .dk-irow:not([data-on="1"]) { contain-intrinsic-size: auto calc(19px + 1.3 * var(--row-title, 13.5px)); }
+html:not(.tk-compact) .dk-list[data-rows="line"] .dk-irow:not([data-on="1"]) { contain-intrinsic-size: auto calc(24px + 1.3 * var(--row-title, 13.5px) + 1.48 * var(--row-snip, 12.5px)); }
+
+/* Text size (2026-11-15: "let's try reducing the note list font or make it configurable. It
+   is a lot larger than the other fonts"). Settings › Note list writes data-size on .dk-list. Medium,
+   the default, sets titles at the sidebar rows' 13.5px; Large is the 15.5px / 13px the list had
+   until then. The preview steps with the title and never drops under 12px. The Settings cards'
+   "Aa" read the same steps (data-key), so the px live here only. */
+html:not(.tk-compact) .dk-list, .dk-lsize[data-key="medium"] { --row-title: 13.5px; --row-snip: 12.5px; }
+html:not(.tk-compact) .dk-list[data-size="small"], .dk-lsize[data-key="small"] { --row-title: 12.5px; --row-snip: 12px; }
+html:not(.tk-compact) .dk-list[data-size="large"], .dk-lsize[data-key="large"] { --row-title: 15.5px; --row-snip: 13px; }
+
+/* empty index: what is empty, and the way out */
+.dk-empty { padding: 40px 16px; text-align: center; color: var(--mute, #82869e); font-size: 12.5px; }
+.dk-empty p { margin: 0; }
+html:not(.tk-compact) .dk-empty { padding: 56px 24px 0; color: var(--mute, #82869e); font-size: 13px; line-height: 1.5; }
+html:not(.tk-compact) .dk-emptyline { font-family: var(--serif, Georgia, serif); font-size: 17px; font-weight: 600; color: var(--text-2, #bac2de); }
+.dk-emptysub { margin-top: 6px; overflow-wrap: anywhere; }
+html:not(.tk-compact) .dk-emptybtn {
+  display: inline-flex; align-items: center; margin-top: 16px; height: 30px; padding: 0 12px; border-radius: 8px;
+  background: var(--chip-bg, rgba(205,214,244,.05)); border: 1px solid var(--chip-line, rgba(205,214,244,.07));
+  font: inherit; font-size: 12.5px; font-weight: var(--chip-weight, 400); color: var(--text-2, #bac2de); cursor: pointer;
+}
+html:not(.tk-compact) .dk-emptybtn:hover { background: var(--fill-2, rgba(205,214,244,.07)); }
+html:not(.tk-compact) .dk-emptybtn:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 1px; }
+
+/* ================= shared pieces ================= */
+/* element reset for the rail, at ZERO specificity (:where) so every class below wins it */
+:where(.dk-rail) :where(button, input) {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; border-radius: 0;
+}
+:where(.dk-rail) :where(button) { cursor: pointer; -webkit-appearance: none; appearance: none; text-align: left; }
+.dk-rail button:focus-visible, .dk-rail input:focus-visible { outline: 2px solid var(--rail-mark, #cba6f7); outline-offset: 1px; }
+.dk-ic {
+  width: 16px; height: 16px; flex: none; display: block;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.dk-grow { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-spacer { flex: 1 1 0; min-width: 0; }
+.dk-count { font-size: 12px; font-weight: 400; color: var(--rail-mute, #7f849c); font-variant-numeric: tabular-nums; }
+.dk-row[data-on="1"] .dk-count { color: var(--rail-count-on, #82869e); }   /* on the selected row's fill (phase 7) */
+.dk-kbd {
+  display: inline-block; flex: none;
+  font: var(--rail-kbd-weight, 500) 11px/1 var(--rail-kbd-family, system-ui, sans-serif);
+  color: var(--rail-kbd-fg, #878ba2); padding: 3px 5px; border-radius: 5px;   /* phase 7: 4.5 on its own cap */
+  background: var(--rail-kbd-bg, rgba(205,214,244,.05)); border: 1px solid var(--rail-kbd-line, rgba(205,214,244,.07));
+}
+.dk-dotcell { width: 16px; flex: none; display: grid; place-items: center; }
+.dk-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--dot, transparent); }
+
+/* ================= full sidebar ================= */
+.dk-railhead { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 16px 8px; }
+.dk-wordmark {
+  font-family: var(--serif, Georgia, serif); font-size: 24px; font-weight: 600; line-height: 1; letter-spacing: -0.015em;
+  color: var(--rail-text, #cdd6f4);
+}
+.dk-wordmark-dot { color: var(--accent, #cba6f7); }
+.dk-iconbtn { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--rail-icon, #7f849c); }
+.dk-iconbtn:hover { background: var(--rail-fill, rgba(205,214,244,.05)); color: var(--rail-text, #cdd6f4); }
+
+.dk-search {
+  flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 9px;
+  background: var(--rail-field, rgba(205,214,244,.05)); border: var(--rail-hair, 0px) solid var(--rail-field-line, transparent);
+  color: var(--rail-mute, #7f849c); font-size: 13px; cursor: text;
+}
+/* focus: a 1px accent ring drawn as a shadow, so the field's box is the same in both modes */
+.dk-search:focus-within { border-color: var(--rail-mark, #cba6f7); box-shadow: 0 0 0 1px var(--rail-mark, #cba6f7); }
+.dk-search input {
+  flex: 1 1 0; min-width: 0; height: 100%; color: var(--rail-text, #cdd6f4); outline: none;
+  -webkit-user-select: text; user-select: text;
+}
+.dk-rail .dk-search input:focus-visible { outline: none; }   /* the field's border is the focus mark */
+.dk-search input::placeholder { color: var(--rail-mute, #7f849c); opacity: 1; }
+.dk-rail .dk-searchclear {
+  flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--rail-mute, #7f849c); color: var(--rail-bg, #11111b);
+}
+.dk-searchclear .tk-ico { width: 10px; height: 10px; }
+
+.dk-rail .dk-new {
+  flex: none; margin-top: 8px; display: flex; align-items: center; gap: 8px; width: 100%; height: 34px;
+  padding: 0 8px 0 10px; border-radius: 9px;
+  background: var(--rail-primary-bg, #cba6f7); color: var(--rail-primary-fg, #1e1e2e);
+  font-weight: 600; font-size: 13px;
+}
+.dk-new:hover { filter: brightness(1.08); }
+.dk-new .dk-ic { stroke-width: 2.2; color: var(--rail-primary-icon, #1e1e2e); }
+.dk-new .dk-kbd { color: var(--rail-primary-kbd-fg, rgba(30,30,46,.72)); background: var(--rail-primary-kbd-bg, rgba(30,30,46,.12)); border-color: transparent; }
+
+/* the scrolling middle: smart views, favorites, folders. Bleeds to the rail's edges (it scrolls
+   with no bar on the desk since 2026-10-03; the phone's drawer keeps its bar on the edge) */
+.dk-railbody {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; margin: 14px -12px 0; padding: 0 12px 14px;
+  /* a long folder list fades out above the ledger instead of being cut through a row */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+}
+.dk-group { display: flex; flex-direction: column; gap: 1px; }
+.dk-sec > .dk-group { margin-top: 6px; }
+
+.dk-rail .dk-row {
+  position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px;
+  border-radius: 8px; color: var(--rail-row, #a6adc8); font-size: 13.5px; cursor: pointer;
+}
+.dk-row:hover { background: var(--rail-fill, rgba(205,214,244,.05)); }
+.dk-row[data-on="1"] {
+  background: var(--rail-sel-bg, rgba(205,214,244,.07)); box-shadow: var(--rail-sel-box, none);
+  color: var(--rail-text, #cdd6f4); font-weight: var(--rail-on-weight, 400);
+}
+.dk-row > .dk-ic { color: var(--rail-icon, #7f849c); }
+.dk-row[data-on="1"] > .dk-ic { color: var(--rail-sel-icon, #cba6f7); }
+/* the label half of a draggable row: a real button (keyboard path); the row carries the
+   drag, the click and the context menu */
+.dk-rail .dk-rowbtn { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; height: 100%; font-weight: inherit; }
+.dk-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-in { flex: 1 1 0; min-width: 0; font-size: 12px; font-weight: 400; color: var(--rail-mute, #7f849c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-star { color: var(--rail-mark, #cba6f7); fill: var(--rail-star-fill, none); }
+.dk-emoji { width: 16px; flex: none; text-align: center; font-size: 14px; line-height: 1; }
+.dk-favicon { display: inline-block; width: 16px; height: 16px; flex: none; border-radius: 3px; }
+
+.dk-sechead {
+  display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: 22px; padding: 0 4px 0 10px;
+  font-size: var(--rail-label-size, 11px); letter-spacing: var(--rail-label-track, 0.09em); text-transform: uppercase;
+  color: var(--rail-mute, #7f849c); font-weight: 600;
+}
+.dk-rail .dk-seclabel { letter-spacing: inherit; text-transform: inherit; font-weight: inherit; border-radius: 5px; }
+.dk-seclabel:hover { color: var(--rail-text, #cdd6f4); }
+.dk-secbtn { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; color: var(--rail-icon, #7f849c); }
+.dk-secbtn:hover { background: var(--rail-fill, rgba(205,214,244,.05)); color: var(--rail-text, #cdd6f4); }
+.dk-secbtn .dk-ic { width: 14px; height: 14px; }
+
+/* folder rows: indent per level, a chevron after the name, count at the right */
+.dk-rail .dk-frow { gap: 6px; padding-left: calc(10px + var(--indent, 0px)); }
+.dk-frow[data-child="1"] .dk-dot { width: 6px; height: 6px; }
+.dk-frow[data-drag="1"] { opacity: .45; }
+.dk-row[data-drop="1"], .dk-ibtn[data-drop="1"] {
+  background: var(--rail-fill, rgba(205,214,244,.05)); box-shadow: inset 0 0 0 1.5px var(--rail-mark, #cba6f7);
+}
+.dk-chev { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--rail-icon, #7f849c); }
+.dk-chev:hover { background: var(--rail-fill, rgba(205,214,244,.05)); color: var(--rail-text, #cdd6f4); }
+.dk-chev .dk-ic { width: 12px; height: 12px; stroke-width: 2; transition: transform .12s ease; }
+.dk-chev[data-open="1"] .dk-ic { transform: rotate(90deg); }
+/* count and the ⋯ button share one cell: the button takes the count's place on hover, so
+   nothing shifts. With no hover (touch) both are shown. */
+.dk-tail { flex: none; display: grid; align-items: center; justify-items: end; }
+.dk-tail > * { grid-area: 1 / 1; }
+.dk-more {
+  position: relative; z-index: 1;   /* above the count it shares the cell with */
+  display: grid; place-items: center; width: 20px; height: 20px; margin-right: -4px; border-radius: 6px;
+  color: var(--rail-icon, #7f849c); opacity: 0; pointer-events: none;
+}
+.dk-more:hover { background: var(--rail-fill, rgba(205,214,244,.05)); color: var(--rail-text, #cdd6f4); }
+.dk-frow:hover .dk-more, .dk-more:focus-visible { opacity: 1; pointer-events: auto; }
+/* visibility, not opacity: a transparent count would still sit on top and take the click */
+.dk-frow:hover .dk-count, .dk-frow:has(.dk-more:focus-visible) .dk-count { visibility: hidden; }
+@media (hover: none), (max-width: 700px) {
+  .dk-tail { display: flex; gap: 4px; }
+  .dk-more { opacity: 1; pointer-events: auto; margin-right: -6px; }
+  .dk-frow:hover .dk-count, .dk-frow:has(.dk-more:focus-visible) .dk-count { visibility: visible; }
+}
+.dk-rail .dk-fedit {
+  display: block; width: calc(100% - var(--indent, 0px)); margin-left: var(--indent, 0px); height: 32px; padding: 0 10px;
+  border-radius: 8px; border: 1px solid var(--rail-mark, #cba6f7); background: var(--rail-field, rgba(205,214,244,.05));
+  color: var(--rail-text, #cdd6f4); font-size: 13.5px; outline: none; -webkit-user-select: text; user-select: text;
+}
+.dk-rail .dk-fedit:focus-visible { outline: none; }
+
+/* ---- foot: the ledger and Settings ---- */
+.dk-railfoot { flex: none; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
+.dk-rail .dk-ledger {
+  display: block; width: 100%; padding: 12px 12px 13px; border-radius: 12px;
+  background: var(--rail-card, rgba(205,214,244,.03)); border: 1px solid var(--rail-line, rgba(205,214,244,.07));
+}
+.dk-ledger:hover { border-color: var(--rail-line-2, rgba(205,214,244,.11)); }
+.dk-led-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 11.5px; color: var(--rail-mute, #7f849c); }
+.dk-led-head .dk-ic { width: 14px; height: 14px; }
+.dk-led-where { flex: 1 1 auto; white-space: nowrap; }
+/* the state is whatever the app or the sync engine says, so it can be long: it wraps under
+   "where" and clamps; the full text is in the card's title */
+.dk-led-state { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--rail-mute, #7f849c); }
+.dk-led-word { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.dk-led-dot {
+  flex: none; align-self: center; width: var(--rail-ok-dot, 6px); height: var(--rail-ok-dot, 6px); border-radius: 50%;
+  background: currentColor;
+}
+.dk-ledger[data-tone="ok"] .dk-led-state { color: var(--rail-ok-ink, #a6e3a1); }
+.dk-ledger[data-tone="ok"] .dk-led-dot { background: var(--rail-ok, #a6e3a1); box-shadow: 0 0 0 var(--rail-ok-ring, 3px) var(--rail-ok-halo, rgba(166,227,161,.14)); }
+.dk-ledger[data-tone="warn"] .dk-led-state { color: var(--rail-warn-ink, #fab387); }
+.dk-ledger[data-tone="err"] .dk-led-state { color: var(--rail-err-ink, #f38ba8); }
+.dk-led-main {
+  display: block; margin-top: 7px; font-family: var(--serif, Georgia, serif); font-size: 15px; font-weight: 600; line-height: 1.2;
+  color: var(--rail-text, #cdd6f4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dk-led-foot {
+  margin-top: 3px; font-size: 11.5px; color: var(--rail-mute, #7f849c); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.dk-rail .dk-settings { height: 34px; }
+.dk-theme { flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--rail-mute, #7f849c); }
+/* two-tone chip: the theme's paper and its accent */
+.dk-chip {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  background: linear-gradient(135deg, var(--sheet-bg, #1e1e2e) 50%, var(--accent, #cba6f7) 50%);
+  box-shadow: 0 0 0 1px var(--line-2, rgba(205,214,244,.11));
+}
+.dk-raildrag { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 25; }
+.dk-raildrag:hover { background: var(--accent, #cba6f7); opacity: .35; }
+
+/* ================= icon rail (folded) ================= */
+.dk-rail .dk-tile {
+  flex: none; width: 32px; height: 32px; margin-bottom: 12px; border-radius: 9px; display: grid; place-items: center;
+  font-family: var(--serif, Georgia, serif); font-style: italic; font-weight: 600; font-size: 19px; line-height: 1;
+  color: var(--tile-fg, #cba6f7); background: var(--tile-bg, rgba(203,166,247,.08)); box-shadow: var(--tile-ring, none);
+  text-align: center;
+}
+.dk-tile:hover { filter: brightness(1.12); }
+.dk-rail .dk-ibtn {
+  position: relative; flex: none; width: 38px; height: 36px; display: grid; place-items: center; border-radius: 9px;
+  color: var(--rail-icon, #7f849c);
+}
+.dk-ibtn:hover { background: var(--rail-fill, rgba(205,214,244,.05)); }
+.dk-ibtn[data-on="1"] { background: var(--rail-sel-bg, rgba(205,214,244,.07)); box-shadow: var(--rail-sel-box, none); color: var(--rail-sel-icon, #cba6f7); }
+.dk-rail .dk-inew { margin: 4px 0; background: var(--rail-primary-bg, #cba6f7); color: var(--rail-primary-icon, #1e1e2e); }
+.dk-inew:hover { background: var(--rail-primary-bg, #cba6f7); filter: brightness(1.08); }
+.dk-inew .dk-ic { stroke-width: 2.2; }
+.dk-isep { flex: none; width: 22px; height: 1px; margin: 8px 0; background: var(--rail-line-2, rgba(205,214,244,.11)); }
+.dk-ibadge {
+  position: absolute; right: calc(1px + var(--rail-hair, 0px)); top: calc(2px + var(--rail-hair, 0px));
+  font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--rail-badge, #9399b2); font-variant-numeric: tabular-nums;
+}
+/* the mockups' corner badge holds one or two characters. A real library's count ("1.5k")
+   would run over the icon, so from three characters on it sits under the icon instead. */
+.dk-rail .dk-ibtn[data-long="1"] { height: 46px; align-content: center; row-gap: 4px; }
+.dk-ibtn[data-long="1"] .dk-ibadge { position: static; }
+/* folder dots scroll on their own; Settings stays pinned to the bottom */
+.dk-ifolders {
+  flex: 0 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  overflow-y: auto; scrollbar-width: none; padding-bottom: 10px; margin-bottom: 4px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+}
+.dk-ifolders::-webkit-scrollbar { display: none; }
+.dk-rail .dk-ifolder:focus-visible { outline-offset: -2px; }   /* the scroller would clip an outer ring */
+.dk-rail .dk-iset { margin-top: auto; }
+
+/* ================= the stage (phase 3): desk, tabs, sheet, eyebrow, dock, gutter =================
+   ONE markup serves both layouts. The unscoped rules marked BASE are the editor's old inline
+   styles, moved here unchanged: they are what the phone shows (noet-compact.css still
+   overrides them under html.tk-compact). The desk look is scoped to html:not(.tk-compact).
+   #ed and #title are styled by id and never wrapped or re-parented (a remount drops the
+   caret). Nothing is ever inserted into #ed for presentation: the quote mark and the list
+   numerals are ::before / ::marker, which are not content. */
+html.tk-compact .dk-desk { display: none !important; }
+html:not(.tk-compact) .dk-phone { display: none !important; }
+
+/* BASE */
+.tk-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--editorbg, #1e1e2e); position: relative; }
+.dk-sheet { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.tk-scroll { flex: 1; overflow-y: auto; position: relative; }
+
+/* find in note (⌘F, 2026-10-07). UNSCOPED on purpose: it also opens on the phone layout when a
+   hardware keyboard is used. Shown by data-open alone (written by the app, never a render).
+   It sits below the note header (--find-top, written by findPlace), never over its buttons.
+   Matches are CSS Custom Highlights over #ed's own text: nothing is ever inserted into the note.
+   All matches = accent-mark (the light tint the text already sits on legibly), the current one =
+   accent with on-accent ink (picked by noet-theme.js for 4.5 on accent). */
+.dk-find {
+  display: none; position: absolute; top: var(--find-top, 10px); right: 14px; z-index: 42; align-items: center; gap: 2px;
+  box-sizing: border-box; max-width: calc(100% - 28px); padding: 4px 4px 4px 11px; border-radius: 10px;
+  background: var(--pop-bg, #181825); color: var(--text, #cdd6f4); border: 1px solid var(--line-2, rgba(205,214,244,.12));
+  box-shadow: var(--pop-shadow, 0 16px 44px rgba(0,0,0,.42)); font-family: var(--appfont, inherit); font-size: 13px;
+}
+.dk-find[data-open="1"] { display: flex; }
+.dk-find:focus-within { border-color: var(--accent-line, rgba(203,166,247,.32)); }
+.dk-findq { flex: 1 1 auto; width: 190px; min-width: 60px; border: none; outline: none; background: transparent; color: inherit; font: inherit; padding: 4px 0; }
+.dk-findq::placeholder { color: var(--mute, #7f849c); }
+.dk-findn { flex: none; min-width: 56px; padding: 0 6px; text-align: right; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-2, #bac2de); }
+.dk-findbtn { flex: none; width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--text-2, #bac2de); display: inline-grid; place-items: center; cursor: pointer; }
+.dk-findbtn:hover { background: var(--fill-2, rgba(205,214,244,.08)); color: var(--text, #cdd6f4); }
+.dk-findbtn .dk-ic { width: 15px; height: 15px; }
+::highlight(tk-find) { background-color: var(--accent-mark, rgba(203,166,247,.28)); }
+::highlight(tk-find-cur) { background-color: var(--accent, #cba6f7); color: var(--on-accent, #1e1e2e); }
+.tk-edinner { max-width: var(--edw, 720px); margin: 0 auto; padding: 34px 48px 220px; }
+.dk-titlerow { display: flex; align-items: flex-start; gap: 9px; }
+.dk-edfav { display: inline-block; width: 24px; height: 24px; border-radius: 6px; margin-top: 8px; flex: none; }
+.dk-edemoji { font-size: 23px; line-height: 1.15; margin-top: 7px; flex: none; }
+#title {
+  flex: 1; min-width: 0; font-family: var(--edfont, 'Source Serif 4', Charter, Georgia, serif);
+  font-size: calc(var(--edsize, 17px) * 1.85); font-weight: 700; letter-spacing: -.02em; line-height: 1.18; margin-bottom: 6px;
+}
+/* phase 7: the phone's quiet words are --mute (legacy --faint is a separator colour, 2.4:1 on light paper) */
+.dk-meta { font-size: 11.5px; color: var(--mute, #82869e); margin-bottom: 22px; display: flex; gap: 10px; }
+.dk-metasep { display: none; }
+#ed {
+  font-family: var(--edfont, 'Source Serif 4', Charter, Georgia, serif); font-size: var(--edsize, 17px); line-height: 1.68;
+  min-height: 56vh; caret-color: var(--accent-deep, #cba6f7);
+}
+.dk-eyebrow, .dk-gutter { display: none; }
+/* BASE: the attachment row */
+.dk-atts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border, #313244); }
+.dk-att {
+  display: flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 10px; border: 1px solid var(--border, #313244);
+  background: var(--input, #313244); cursor: pointer; font: inherit; font-size: 12.5px; color: inherit; max-width: 340px; margin: 0;
+}
+.dk-att:hover { background: var(--hover, rgba(128,128,128,.16)); }
+.dk-attemoji { opacity: .75; }
+.dk-attname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-attsz { color: var(--chip-mute, #999caf); font-size: 11px; white-space: nowrap; }
+/* BASE: an image attachment's chip shows its picture (2026-11-05). The picture is the bound
+   background-image (renderVals: a.thumb); the picture glyph stands in until the bytes arrive. */
+.dk-attthumb {
+  flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: -4px; border-radius: 5px;
+  background: var(--fill-1, rgba(205,214,244,.05)) center / cover no-repeat; box-shadow: var(--thumb-ring, inset 0 0 0 1px rgba(205,214,244,.1));
+  color: var(--chip-icon, #9399b2);
+}
+.dk-attthumb .dk-ic { width: 13px; height: 13px; }
+.dk-attthumb[data-on="1"] .dk-ic { display: none; }
+.dk-tbimg { display: inline-grid; place-items: center; }
+.dk-tbimg .dk-ic { width: 19px; height: 19px; }
+/* BASE: the formatting bar (the phone's, above the keyboard) */
+.tk-toolbar { flex: none; padding: 10px 14px 4px; display: flex; justify-content: center; }
+.tk-pill {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px; row-gap: 4px; padding: 5px 7px; border-radius: 13px;
+  background: var(--pill, rgba(49,50,68,.62)); border: 1px solid var(--pillbd, rgba(205,214,244,.09));
+  -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 6px 22px rgba(0,0,0,.16); max-width: 100%;
+}
+.dk-tb {
+  flex: none; min-width: 28px; height: 28px; padding: 0 7px; border: none; border-radius: 8px; background: transparent;
+  color: var(--text, #cdd6f4); font-family: inherit; font-size: 12.5px; font-weight: 500; font-style: normal; text-decoration: none; cursor: pointer;
+}
+.dk-tb:hover { background: var(--hover, rgba(128,128,128,.16)); }
+.dk-tb[data-on="1"] { background: var(--sel, rgba(203,166,247,.16)); color: var(--accent-ink, #cba6f7); }
+.dk-tb-bold { font-weight: 700; }
+.dk-tb-italic { font-style: italic; font-family: Georgia, serif; }
+.dk-tb-under { text-decoration: underline; }
+.dk-tb-strike { text-decoration: line-through; }
+.dk-tbcolor { display: flex; align-items: center; gap: 6px; padding: 0 9px; }
+.dk-tbcolor[data-on="1"] { color: var(--text, #cdd6f4); }
+.dk-tbA { display: inline-flex; flex-direction: column; align-items: center; line-height: 1; }
+.dk-tbA > span:first-child { font-weight: 600; }
+.dk-tbink { display: block; width: 13px; height: 3px; border-radius: 2px; margin-top: 2px; }
+.dk-tbcaret { font-size: 9px; opacity: .8; }   /* phase 7: at .6 the caret was 2.5:1 on Latte's pill (an icon: 3:1) */
+.dk-tbsep-old { width: 1px; height: 18px; background: var(--pillbd, rgba(205,214,244,.14)); margin: 0 5px; flex: none; }
+.dk-tbx {
+  flex: none; min-width: 28px; height: 28px; padding: 0 7px; border: none; border-radius: 8px; background: transparent;
+  color: var(--dim, #a6adc8); font-size: 12.5px; cursor: pointer;
+}
+.dk-tbx:hover { background: var(--hover, rgba(128,128,128,.16)); color: var(--text, #cdd6f4); }
+.dk-tbsize { min-width: 24px; padding: 0 6px; font-size: 11px; }
+.dk-tbsize:hover, .dk-tbpct:hover { color: var(--dim, #a6adc8); }
+.dk-tbbig { font-size: 13px; }
+.dk-tbpct { min-width: 0; font: 11px/1 ui-monospace, Menlo, monospace; }
+.dk-tbfocus { font-size: 14px; }
+/* BASE: popovers (they live in the sheet, the overlay host) */
+.dk-colors {
+  position: absolute; top: 86px; left: 50%; transform: translateX(-50%); width: 250px;
+  background: var(--pop, #181825); border: 1px solid var(--border, #313244); border-radius: 14px;
+  box-shadow: 0 16px 44px rgba(0,0,0,.35); padding: 13px; z-index: 45; animation: pop .13s ease-out;
+}
+.dk-poplabel { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--mute, #82869e); margin-bottom: 8px; }
+.dk-poplabel2 { margin: 14px 0 8px; }
+.dk-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
+.dk-slash {
+  position: absolute; width: 256px; max-height: 300px; overflow-y: auto;
+  background: var(--pop, #181825); border: 1px solid var(--border, #313244); border-radius: 14px;
+  box-shadow: 0 16px 44px rgba(0,0,0,.35); padding: 6px; z-index: 40; animation: pop .12s ease-out;
+}
+.dk-slashitem { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.dk-slashitem[data-on="1"] { background: var(--sel, rgba(203,166,247,.16)); }
+.dk-slashico { width: 18px; text-align: center; opacity: .7; font-size: 12px; }
+.dk-slashname { flex: 1; font-size: 13px; }
+.dk-slashhint { font-size: 11px; color: var(--mute, #82869e); }
+.dk-slashnone { padding: 10px; font-size: 12.5px; color: var(--mute, #82869e); }
+
+/* ---- the desk ----
+   Flat (2026-11-15: "flatten the right pane and expand to fill area"): the note is no longer
+   a card inset on a desk. The stage has no margin, the sheet has no rounded corners, side borders
+   or shadow, and it reaches the index's edge, the window's right edge and its foot. What is left
+   of the desk is the tab bar above the sheet (the stage's own colour, --tabs-bg). */
+/* toasts clear the gutter AND the docked bar above it (gutter 42 + bar 43 + 13) */
+html:not(.tk-compact) { --tk-toast-bottom: 98px; }
+html:not(.tk-compact) .dk-stage {
+  box-sizing: border-box; padding: 0;
+  background: var(--tabs-bg, #11111b);
+}
+
+/* tabs: a bar of real tabs on top of the sheet (2026-11-15: "better highlight that these are
+   tabs vs a row of text"). Three surfaces, deepest first: the bar (--tabs-bg), each other tab
+   (--tab-bg, half-way to the paper, its own rounded shape with a gap of bar between it and the
+   next), and the open tab (the sheet's paper, outlined on three sides, a little taller). The
+   strip overlaps the sheet's top border by 1px (margin-bottom -1px) and sits above it (z-index):
+   the open tab reaches the strip's foot, so it covers the border where it stands and joins the
+   sheet; the others stop 1px short and the border runs under them. */
+.dk-tabs::-webkit-scrollbar { display: none; }
+/* the strip is as wide as the sheet: the whole stage. 53px: the tab titles share a centre line
+   with the wordmark and the index's title */
+html:not(.tk-compact) .dk-tabs {
+  flex: none; position: relative; z-index: 2; box-sizing: border-box; display: flex; align-items: flex-end; gap: 3px;
+  width: 100%; height: 53px; margin: 0 0 -1px; padding: 0 0 0 10px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: none;
+  container: tabs / inline-size;
+}
+/* tabs shrink to fit (titles ellipsize); the open one keeps its title. On a narrow strip the
+   other tabs show their close button only on hover or focus, as browsers do, so the title
+   keeps the room. A tab never gets narrower than 140px, about 14 characters of its title (the owner,
+   2026-10-03: at the old 72px they read "Th…" and "7 A…"): past that the strip scrolls
+   sideways and keeps the open tab in view. */
+.dk-tab {
+  flex: 0 1 auto; min-width: 140px; max-width: 240px; box-sizing: border-box; display: flex; align-items: center; gap: 8px;
+  height: 35px; margin-bottom: 1px; padding: 0 9px 0 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0;
+  background: var(--tab-bg, #181825);
+  font-size: 13px; line-height: 1.3; color: var(--tab-fg, #82869e); white-space: nowrap; cursor: pointer;
+}
+.dk-tab:hover { color: var(--text-2, #bac2de); background: var(--tab-hover-bg, #1b1b2a); }
+/* the open tab: the paper, outlined, 3px taller, and an accent edge along its top (2px: the
+   border plus an inset line, so it follows the corners) — the same mark as the open note's row
+   in the index, so the eye finds the open note in both places by one colour */
+.dk-tab[data-on="1"] {
+  flex-shrink: 0; height: 38px; margin-bottom: 0; background: var(--tab-on-bg, #1e1e2e); border-color: var(--tab-on-line, rgba(205,214,244,.11));
+  border-top-color: var(--accent-deep, #cba6f7); box-shadow: inset 0 1px 0 var(--accent-deep, #cba6f7);
+  color: var(--text, #cdd6f4); font-weight: var(--tab-on-weight, 400);
+}
+.dk-tablabel {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 0; padding: 0; border: 0; background: none;
+  font: inherit; color: inherit; cursor: pointer; text-align: left;
+}
+.dk-tabx {
+  flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin: 0 -3px 0 -2px; padding: 0; border: 0;
+  border-radius: 5px; background: none; color: inherit; opacity: .7; cursor: pointer;
+}
+.dk-tabx:hover { opacity: 1; background: var(--fill-2, rgba(205,214,244,.07)); }
+/* the other tabs show their × only on hover or focus, laid OVER the end of the title (which
+   fades under it) instead of taking 21px of a 140px tab all the time: the title keeps the room,
+   and the strip is calmer. The open tab keeps its ×. Hidden by visibility, so it keeps its box. */
+.dk-tab { position: relative; }
+.dk-tab:not([data-on="1"]) { padding-right: 12px; }
+.dk-tab:not([data-on="1"]) .dk-tabx { position: absolute; top: 50%; right: 7px; margin: -9px 0 0; visibility: hidden; }
+.dk-tab:not([data-on="1"]):hover .dk-tabx, .dk-tab:not([data-on="1"]):focus-within .dk-tabx { visibility: visible; }
+.dk-tab:not([data-on="1"]):hover .dk-tablabel, .dk-tab:not([data-on="1"]):focus-within .dk-tablabel {
+  -webkit-mask-image: linear-gradient(to left, transparent 18px, #000 34px); mask-image: linear-gradient(to left, transparent 18px, #000 34px);
+}
+.dk-tabx .dk-ic { width: 12px; height: 12px; }
+/* + sits on the bar, not on a tab: no fill until it is pointed at */
+.dk-tabnew {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin: 0 0 3px 2px; padding: 0; border: 0;
+  border-radius: 8px; background: none; color: var(--tab-fg, #82869e); cursor: pointer;
+}
+.dk-tabnew:hover { color: var(--text, #cdd6f4); background: var(--tab-hover-bg, #1b1b2a); }
+/* when the tabs overflow, + stays at the strip's right end and the tabs pass under it */
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-tabnew {
+  position: sticky; right: 0; z-index: 1; width: 42px; height: 37px; margin: 0 0 1px 2px; padding-left: 12px; box-sizing: border-box; border-radius: 0;
+  background: linear-gradient(to right, transparent, var(--tabs-bg, #11111b) 10px);
+}
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-tabnew:hover { background: linear-gradient(to right, transparent, var(--tabs-bg, #11111b) 10px); }
+.dk-tablabel:focus-visible, .dk-tabx:focus-visible, .dk-tabnew:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: -2px; }
+
+/* the sheet: the whole stage, edge to edge (2026-10-03: "the note area has a ton of empty
+   space"; 2026-11-15: "flatten the right pane and expand to fill area"). No corners, no side
+   borders, no shadow: one hairline on top, which the tab strip overlaps and the open tab covers.
+   The line-width setting is the TEXT column's measure (.dk-page). */
+html:not(.tk-compact) .dk-sheet {
+  box-sizing: border-box; width: 100%; margin: 0;
+  background: var(--sheet-bg, #1e1e2e); border: 0; border-top: 1px solid var(--line-2, rgba(205,214,244,.11)); border-radius: 0;
+  box-shadow: none;
+  container: sheet / inline-size;
+}
+/* the page fills the sheet. Its eyebrow spans it (the folder tag at the left, the note's tools
+   at the sheet's top-right corner); the title, the meta line, the body and the attachments keep
+   to the line width (--edw: Narrow 720, Medium 960, Wide 1280) from the same left edge. Left,
+   not centred: centring a 960 column on a 1,600px sheet put ~380px of bare paper between the
+   index and the words, which is the empty space this change is about. A sheet narrower than the
+   line width is simply filled. */
+html:not(.tk-compact) .dk-page { max-width: none; margin: 0; padding: 34px 56px 96px; }
+html:not(.tk-compact) .dk-page > :not(.dk-eyebrow) { max-width: var(--edw, 960px); }
+@container sheet (max-width: 700px) { html:not(.tk-compact) .dk-page { padding: 30px 40px 88px; } }
+@container sheet (max-width: 520px) { html:not(.tk-compact) .dk-page { padding: 24px 24px 80px; } }
+
+/* eyebrow: folder tag · · · star, Attach, More */
+html:not(.tk-compact) .dk-eyebrow { display: flex; align-items: center; gap: 6px; min-height: 30px; margin-bottom: 18px; font-size: 12px; line-height: 1.45; }
+/* element resets at ZERO specificity (:where), as the rail's: a `.dk-eyebrow button` reset
+   outranks every single-class rule below and ate Honey's 600 Attach and the zoom's 500 − + */
+:where(.dk-eyebrow, .dk-zoom) :where(button) { font: inherit; margin: 0; -webkit-appearance: none; appearance: none; }
+.dk-ftag {
+  flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px;
+  border: 0; border-radius: 7px; background: none; color: var(--tag-fg, #9399b2); font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.dk-eyebrow .dk-ftag { margin-left: -8px; }
+.dk-ftag::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, transparent); }
+.dk-ftag[data-none="1"]::before { box-shadow: inset 0 0 0 1.5px var(--faint, #6c7086); }
+.dk-ftag:hover, .dk-ftag[aria-expanded="true"] { background: var(--fill-1, rgba(205,214,244,.05)); color: var(--text-2, #bac2de); }
+.dk-sfav, .dk-qbtn {
+  flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--icon, #7f849c); cursor: pointer;
+}
+.dk-sfav:hover, .dk-qbtn:hover, .dk-qbtn[aria-expanded="true"] { background: var(--fill-1, rgba(205,214,244,.05)); color: var(--text, #cdd6f4); }
+.dk-sfav[data-on="1"], .dk-sfav[data-on="1"]:hover { color: var(--accent-deep, #cba6f7); }
+.dk-sfav[data-on="1"] .dk-ic { fill: var(--accent, #cba6f7); }
+.dk-chipbtn {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; border-radius: 8px;
+  border: 1px solid var(--chip-line, rgba(205,214,244,.07)); background: var(--chip-bg, rgba(205,214,244,.05));
+  color: var(--text-2, #bac2de); font-weight: var(--chip-weight, 400); cursor: pointer;
+}
+.dk-eyebrow .dk-chipbtn { font-size: 12.5px; }
+.dk-chipbtn:hover { background: var(--fill-2, rgba(205,214,244,.07)); color: var(--text, #cdd6f4); }
+.dk-chipbtn .dk-ic { width: 14px; height: 14px; color: var(--chip-icon, #9399b2); }
+.dk-ftag:focus-visible, .dk-sfav:focus-visible, .dk-qbtn:focus-visible, .dk-chipbtn:focus-visible,
+.dk-att:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 1px; }
+.dk-zoom button:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: -2px; }
+
+/* title, meta line, body */
+html:not(.tk-compact) .dk-titlerow { gap: 12px; }
+html:not(.tk-compact) .dk-edfav { width: 30px; height: 30px; border-radius: 7px; margin-top: 8px; }
+html:not(.tk-compact) .dk-edemoji { font-size: 30px; line-height: 1.2; margin-top: 4px; }
+html:not(.tk-compact) #title {
+  font-size: calc(var(--edsize, 17px) * 2.35); font-weight: 600; line-height: 1.12; letter-spacing: -0.018em; margin-bottom: 0;
+  color: var(--text, #cdd6f4);
+}
+html:not(.tk-compact) #title:empty:before, html:not(.tk-compact) #ed:empty:before { color: var(--mute, #82869e); }
+/* line-height 1.45 is the mockups' (their meta line is an 18px box); at the sheet's "normal" it was
+   15px and the body, the drop tray and everything under them sat 3px high (phase 7 side-by-side) */
+html:not(.tk-compact) .dk-meta { flex-wrap: wrap; gap: 8px; margin: 10px 0 30px; font-size: 12.5px; line-height: 1.45; color: var(--mute, #82869e); }
+html:not(.tk-compact) .dk-metasep { display: inline; color: var(--faint, #6c7086); }
+html:not(.tk-compact) #ed { line-height: 1.7; color: var(--text-2, #bac2de); caret-color: var(--accent-deep, #cba6f7); min-height: 36vh; }
+html:not(.tk-compact) #ed > :first-child { margin-top: 0; }
+html:not(.tk-compact) #ed h1, html:not(.tk-compact) #ed h2, html:not(.tk-compact) #ed h3 { color: var(--text, #cdd6f4); font-weight: 600; line-height: 1.3; }
+html:not(.tk-compact) #ed h1 { font-size: 1.6em; margin: 1.1em 0 .4em; letter-spacing: -.01em; }
+html:not(.tk-compact) #ed h2 { font-size: 1.35em; margin: 1.1em 0 .45em; }
+html:not(.tk-compact) #ed h3 { font-size: 1.12em; margin: 1em 0 .35em; }
+html:not(.tk-compact) #ed ul, html:not(.tk-compact) #ed ol { margin: .35em 0 .6em; padding-left: 2em; }
+html:not(.tk-compact) #ed li { margin: 0; }
+html:not(.tk-compact) #ed li + li { margin-top: 6px; }
+/* accent numerals are text (accent-ink); bullets are thin markers (accent-deep) */
+html:not(.tk-compact) #ed ol > li::marker { color: var(--accent-ink, #cba6f7); font-variant-numeric: tabular-nums; }
+/* the mockups hang the numeral in a 1.35em column with a .65em gap before the text (text still
+   at 2em): the li's padding moves the text, not the outside marker */
+html:not(.tk-compact) #ed ol { padding-left: 1.7em; }
+html:not(.tk-compact) #ed ol > li { padding-left: .3em; }
+html:not(.tk-compact) #ed ul > li::marker { color: var(--accent-deep, #cba6f7); }
+/* a quote: larger italic in the text colour, with a hung accent quote mark (generated, not content) */
+html:not(.tk-compact) #ed blockquote {
+  position: relative; margin: 1.5em 0 1em; padding: 0 0 0 1.5em; border-left: 0;
+  font-size: 1.18em; font-style: italic; color: var(--text, #cdd6f4);
+}
+html:not(.tk-compact) #ed blockquote::before {
+  content: '\201C'; position: absolute; left: .22em; top: -.18em; font-size: 2.5em; line-height: 1; font-style: normal;
+  color: var(--accent-deep, #cba6f7); pointer-events: none; -webkit-user-select: none; user-select: none;
+}
+html:not(.tk-compact) #ed pre { background: var(--code-bg, rgba(205,214,244,.05)); border: 1px solid var(--line, rgba(205,214,244,.07)); color: var(--text, #cdd6f4); }
+html:not(.tk-compact) #ed code { background: var(--fill-2, rgba(205,214,244,.07)); color: var(--text, #cdd6f4); }
+html:not(.tk-compact) #ed pre code { background: none; }
+html:not(.tk-compact) #ed hr { border-top-color: var(--line-2, rgba(205,214,244,.11)); }
+html:not(.tk-compact) #ed td, html:not(.tk-compact) #ed th { border-color: var(--line-2, rgba(205,214,244,.11)); }
+html:not(.tk-compact) #ed th { background: var(--fill-1, rgba(205,214,244,.05)); color: var(--text, #cdd6f4); }
+html:not(.tk-compact) #ed a, html:not(.tk-compact) #ed a:hover {
+  color: var(--accent-ink, #cba6f7); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--accent-deep, #cba6f7) 55%, transparent);
+}
+
+/* attachments: the chip language, after a hairline at the end of the note */
+html:not(.tk-compact) .dk-atts { align-items: center; gap: 8px; margin-top: 36px; padding-top: 18px; border-top-color: var(--line, rgba(205,214,244,.07)); }
+.dk-attslabel {
+  margin-right: 4px; font-size: 10.5px; font-weight: 600; letter-spacing: var(--label-track, .09em); text-transform: uppercase;
+  color: var(--mute, #82869e);
+}
+html:not(.tk-compact) .dk-att {
+  gap: 6px; height: 30px; box-sizing: border-box; padding: 0 11px 0 9px; border-radius: 8px; max-width: 300px;
+  border-color: var(--chip-line, rgba(205,214,244,.07)); background: var(--chip-bg, rgba(205,214,244,.05));
+  color: var(--text-2, #bac2de); font-weight: var(--chip-weight, 400);
+}
+html:not(.tk-compact) .dk-att:hover { background: var(--fill-2, rgba(205,214,244,.07)); color: var(--text, #cdd6f4); }
+.dk-att .dk-ic { width: 14px; height: 14px; color: var(--chip-icon, #9399b2); }
+html:not(.tk-compact) .dk-attsz { color: var(--chip-mute, #999caf); font-weight: 400; }   /* 4.5 on the chip (phase 7) */
+
+/* ---- the formatting bar (phase 4): ONE .tk-toolbar, data-mode = float | dock | compact ----
+   Its place and its open state are written by the app (syncBar): data-open, and for the bubble
+   style.transform (its top-left in the sheet), --ax (the arrow's x) and data-side. The phone
+   (compact) keeps the BASE rules above and noet-compact.css; everything here is the desk's. */
+
+/* dock: a quiet band at the foot of the sheet, formatting only, one row while it fits; shown
+   while the note has the focus. On a sheet too narrow for one row (1000px with the sidebar
+   unfolded by hand: a 416px sheet) it WRAPS onto a second centred row. It used to scroll
+   sideways with no scrollbar, which read as Clear formatting cut off at the edge (QA FAIL-6). */
+html:not(.tk-compact) .dk-bar[data-mode="dock"] { justify-content: center; padding: 7px 12px; border-top: 1px solid var(--line, rgba(205,214,244,.07)); }
+html:not(.tk-compact) .dk-bar[data-mode="dock"]:not([data-open="1"]) { display: none; }
+html:not(.tk-compact) .dk-bar[data-mode="dock"] .dk-barpill {
+  min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 1px; row-gap: 2px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none; overflow: visible;
+}
+.dk-barpill::-webkit-scrollbar { display: none; }
+
+/* float: the selection bubble (OptionD-Editing / -Honey: a crust / ink-black bubble, a hairline,
+   12px corners, an arrow at the words). Out of the flow, in the overlay host; hidden (not
+   unmounted, not display:none) while there is nothing selected, so its size is always known */
+html:not(.tk-compact) .dk-bar[data-mode="float"] {
+  position: absolute; left: 0; top: 0; z-index: 44; display: block; box-sizing: border-box; max-width: calc(100% - 16px); padding: 0;
+  visibility: hidden; pointer-events: none;
+}
+html:not(.tk-compact) .dk-bar[data-mode="float"][data-open="1"] { visibility: visible; pointer-events: auto; }
+html:not(.tk-compact) .dk-bar[data-mode="float"] .dk-barpill {
+  flex-wrap: nowrap; gap: 1px; row-gap: 0; padding: 5px; border-radius: 12px; overflow-x: auto; scrollbar-width: none;
+  background: var(--bubble-bg, #11111b); border: 1px solid var(--bubble-line, rgba(205,214,244,.13));
+  box-shadow: var(--bubble-shadow, 0 20px 40px -12px rgba(0,0,0,.75)); -webkit-backdrop-filter: none; backdrop-filter: none;
+  color: var(--bubble-fg, #bac2de); white-space: nowrap;
+}
+html:not(.tk-compact) .dk-bar[data-mode="float"][data-open="1"] .dk-barpill { animation: dk-bubble-in .09s ease-out; }
+@keyframes dk-bubble-in { from { opacity: 0; } to { opacity: 1; } }
+/* the arrow: a 10px square turned 45deg, the bubble's colour, its two outer edges the hairline;
+   it covers the bubble's border where it stands, so the two read as one shape */
+html:not(.tk-compact) .dk-bar[data-mode="float"]::after {
+  content: ''; position: absolute; left: calc(var(--ax, 50%) - 5px); width: 10px; height: 10px; pointer-events: none;
+  background: var(--bubble-bg, #11111b); transform: rotate(45deg);
+}
+html:not(.tk-compact) .dk-bar[data-mode="float"][data-side="above"]::after {
+  bottom: -6px; border-right: 1px solid var(--bubble-line, rgba(205,214,244,.13)); border-bottom: 1px solid var(--bubble-line, rgba(205,214,244,.13));
+}
+html:not(.tk-compact) .dk-bar[data-mode="float"][data-side="below"]::after {
+  top: -6px; border-left: 1px solid var(--bubble-line, rgba(205,214,244,.13)); border-top: 1px solid var(--bubble-line, rgba(205,214,244,.13));
+}
+html:not(.tk-compact) .dk-bar[data-mode="float"]:not([data-side="above"]):not([data-side="below"])::after { display: none; }
+html:not(.tk-compact) .dk-bar[data-mode="float"] .dk-tb { color: inherit; }
+html:not(.tk-compact) .dk-bar[data-mode="float"] .dk-tb:hover { background: var(--bubble-hover, rgba(205,214,244,.08)); color: var(--bubble-fg, #bac2de); }
+html:not(.tk-compact) .dk-bar[data-mode="float"] .dk-tb[data-on="1"] { background: var(--bubble-on-bg, rgba(203,166,247,.14)); color: var(--bubble-on-fg, #cba6f7); }
+html:not(.tk-compact) .dk-bar[data-mode="float"] .dk-tbsep { background: var(--bubble-sep, rgba(205,214,244,.1)); }
+html:not(.tk-compact) .dk-bar[data-mode="float"] .dk-tb:focus-visible { outline-color: var(--bubble-on-fg, #cba6f7); }
+
+/* the buttons, both desk modes */
+html:not(.tk-compact) .dk-tb {
+  display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 7px;
+  color: var(--text-2, #bac2de); font-family: var(--sans, system-ui, sans-serif); font-size: 13px; font-weight: 500; line-height: 1;
+}
+html:not(.tk-compact) .dk-tb:hover { background: var(--fill-1, rgba(205,214,244,.05)); color: var(--text, #cdd6f4); }
+html:not(.tk-compact) .dk-tb[data-on="1"] { background: var(--accent-soft, rgba(203,166,247,.14)); color: var(--accent-ink, #cba6f7); }
+html:not(.tk-compact) .dk-tb:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: -1px; }
+html:not(.tk-compact) .dk-tb-bold { font-weight: 800; }
+html:not(.tk-compact) .dk-tb-italic { font-family: var(--serif, Georgia, serif); font-style: italic; font-weight: 600; font-size: 15px; }
+html:not(.tk-compact) .dk-tb-under { text-underline-offset: 2px; }
+html:not(.tk-compact) .dk-tb-mono { font-family: var(--mono, ui-monospace, monospace); }
+html:not(.tk-compact) .dk-tb-small { font-size: 12px; }
+html:not(.tk-compact) .dk-tb-quote { font-family: var(--serif, Georgia, serif); font-weight: 600; font-size: 18px; }
+html:not(.tk-compact) .dk-tb .dk-ic { width: 15px; height: 15px; }
+/* a narrow sheet: the bar tightens before it has to scroll */
+@container sheet (max-width: 560px) {
+  html:not(.tk-compact) .dk-bar[data-mode="dock"] { padding: 6px 6px; }
+  html:not(.tk-compact) .dk-tb { min-width: 25px; padding: 0 4px; }
+  html:not(.tk-compact) .dk-tbsep { margin: 0 2px; }
+}
+html:not(.tk-compact) .dk-tbcolor { gap: 0; }
+html:not(.tk-compact) .dk-tbA > span:first-child { font-weight: 500; }
+html:not(.tk-compact) .dk-tbink { width: 11px; height: 2px; border-radius: 1px; }
+.dk-tbsep { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line-2, rgba(205,214,244,.11)); }
+
+/* the gutter: save state · hint · words, zoom, focus */
+html:not(.tk-compact) .dk-gutter {
+  flex: none; display: flex; align-items: center; gap: 14px; height: 42px; box-sizing: border-box; padding: 0 12px 0 20px;
+  border-top: 1px solid var(--line, rgba(205,214,244,.07)); font-size: 12px; line-height: 1.2; color: var(--mute, #82869e);
+  -webkit-user-select: none; user-select: none;
+}
+.dk-gstate {
+  flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px;
+  margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.dk-gstate:hover .dk-gword { text-decoration: underline; text-underline-offset: 3px; }
+.dk-gstate:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 2px; border-radius: 4px; }
+.dk-gword { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-gdot { flex: none; width: var(--ok-dot, 6px); height: var(--ok-dot, 6px); border-radius: 50%; background: currentColor; }
+.dk-gstate[data-tone="ok"] { color: var(--gut-ok-fg, #82869e); }
+.dk-gstate[data-tone="ok"] .dk-gdot { background: var(--ok, #a6e3a1); box-shadow: 0 0 0 var(--ok-ring, 3px) var(--ok-halo, rgba(166,227,161,.14)); }
+.dk-gstate[data-tone="busy"] .dk-gdot { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+.dk-gstate[data-tone="warn"] { color: var(--warn-ink, #fab387); }
+.dk-gstate[data-tone="err"] { color: var(--err-ink, #f38ba8); }
+.dk-ghint { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; overflow: hidden; }
+.dk-gkbd {
+  display: inline-block; flex: none; font: var(--kbd-weight, 500) var(--kbd-size, 10px)/1 var(--kbd-family, system-ui, sans-serif);
+  color: var(--kbd-fg, #82869e); padding: 2px 5px; border-radius: 5px; background: var(--kbd-bg, rgba(205,214,244,.05));
+  border: 1px solid var(--kbd-line, rgba(205,214,244,.07));
+}
+.dk-gright { flex: none; display: flex; align-items: center; gap: 12px; }
+.dk-gwords { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dk-zoom {
+  display: inline-flex; align-items: stretch; height: 24px; box-sizing: border-box; border: 1px solid var(--chip-line, rgba(205,214,244,.07));
+  border-radius: 7px; background: var(--zoom-bg, transparent); overflow: hidden;
+}
+.dk-zoom button { padding: 0; border: 0; background: none; cursor: pointer; }
+.dk-zbtn { width: 22px; text-align: center; font-weight: 500; color: var(--zoom-btn, #9399b2); }
+.dk-zoom .dk-zval { padding: 0 3px; font-variant-numeric: tabular-nums; color: var(--zoom-val, #a6adc8); }
+.dk-zoom button:hover { background: var(--fill-2, rgba(205,214,244,.07)); color: var(--text, #cdd6f4); }
+.dk-gfocus { width: 24px; height: 24px; }
+.dk-gfocus .dk-ic { width: 14px; height: 14px; }
+.dk-gfocus[aria-pressed="true"] { color: var(--accent-ink, #cba6f7); }
+/* a narrow sheet drops the hint first */
+@container sheet (max-width: 620px) { .dk-ghint { visibility: hidden; } }
+@container sheet (max-width: 440px) { .dk-gwords { display: none; } }
+
+/* the sheet's menus (More / Move to folder / Delete?) */
+.dk-menu {
+  position: absolute; z-index: 60; left: var(--mx, 0px); top: var(--my, 0px); width: 240px; box-sizing: border-box;
+  max-height: min(420px, calc(100% - var(--my, 0px) - 10px)); overflow-y: auto; padding: 5px;
+  background: var(--pop-bg, #181825); border: 1px solid var(--line-2, rgba(205,214,244,.11)); border-radius: 12px;
+  box-shadow: var(--pop-shadow, 0 16px 44px rgba(0,0,0,.42)); color: var(--text, #cdd6f4);
+  font-size: 13px; line-height: 1.3; animation: pop .12s ease-out;   /* the chrome's own face (Letterpress: serif) */
+}
+.dk-mitem {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; box-sizing: border-box; margin: 0; padding: 6px 10px;
+  border: 0; border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.dk-mitem:hover, .dk-mitem:focus-visible { background: var(--fill-2, rgba(205,214,244,.07)); outline: none; }
+.dk-mitem:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent-deep, #cba6f7); }
+.dk-mico { flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--icon, #7f849c); }
+.dk-mico .dk-ic { width: 16px; height: 16px; }
+.dk-mlabel { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-mitem[data-tone="err"], .dk-mitem[data-tone="err"] .dk-mico { color: var(--err-ink, #f38ba8); }
+.dk-mitem[data-on="1"] { font-weight: 600; }
+.dk-mcheck { flex: none; width: 15px; height: 15px; color: var(--accent-ink, #cba6f7); stroke-width: 2; }
+.dk-mdot { width: 8px; height: 8px; border-radius: 50%; background: var(--dot, transparent); }
+.dk-mitem[data-key="f:none"] .dk-mdot { box-shadow: inset 0 0 0 1.5px var(--faint, #6c7086); }
+.dk-minfo { padding: 7px 10px 3px; font-weight: 600; color: var(--text, #cdd6f4); overflow-wrap: anywhere; }
+.dk-minfo[data-tone="mute"] { padding-top: 2px; padding-bottom: 6px; font-weight: 400; font-size: 12px; color: var(--mute, #82869e); }
+.dk-menu[data-mode="move"] .dk-minfo[data-tone="mute"] { padding-top: 6px; }
+.dk-msep { height: 1px; margin: 4px 6px; background: var(--line, rgba(205,214,244,.07)); }
+/* the context menus (phase 7): a note row's and a folder's right-click / ⋯, and the phone's Move to
+   / Delete?, are the same menu on a fixed layer over the window (.tk-root's child at z-index 80).
+   A move that cannot happen (Move up on the first folder) is quiet; the phone's items are 44px. */
+.dk-ctxscrim { position: fixed; inset: 0; z-index: 80; }
+.dk-mitem[data-tone="off"] { color: var(--mute, #82869e); }
+html.tk-compact .dk-ctxmenu { font-size: 14px; }
+html.tk-compact .dk-ctxmenu .dk-mitem { min-height: 44px; }
+
+/* the colour popover and the slash menu, in the desk's popover language */
+html:not(.tk-compact) .dk-colors {
+  box-sizing: border-box; left: var(--cx, 0px); top: var(--ctop, auto); bottom: var(--cbot, auto); transform: none;
+  background: var(--pop-bg, #181825); border-color: var(--line-2, rgba(205,214,244,.11)); border-radius: 12px; box-shadow: var(--pop-shadow, 0 16px 44px rgba(0,0,0,.42));
+}
+html:not(.tk-compact) .dk-poplabel { color: var(--mute, #82869e); font-weight: 600; letter-spacing: var(--label-track, .09em); }
+html:not(.tk-compact) .dk-slash {
+  background: var(--pop-bg, #181825); border-color: var(--line-2, rgba(205,214,244,.11)); border-radius: 12px;
+  box-shadow: var(--pop-shadow, 0 16px 44px rgba(0,0,0,.42)); padding: 5px; color: var(--text, #cdd6f4);
+}
+html:not(.tk-compact) .dk-slashitem { padding: 6px 10px; }
+html:not(.tk-compact) .dk-slashitem[data-on="1"] { background: var(--fill-2, rgba(205,214,244,.07)); }
+html:not(.tk-compact) .dk-slashico { width: 22px; opacity: 1; color: var(--icon, #7f849c); font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+html:not(.tk-compact) .dk-slashhint { color: var(--mute, #82869e); font-family: var(--mono, ui-monospace, monospace); }
+html:not(.tk-compact) .dk-slashnone { color: var(--mute, #82869e); }
+
+/* ================= the ⇄ Clipboard (phase 5) =================
+   Its card on top of the index, its pinned tab, and its sheet: the eyebrow (what it is, Attach,
+   Clear, More), a fixed title and the drop tray. Colours are the clip-* / pin-* / tray-* tokens
+   (noet-theme.js). State is data-*: on the card data-on (the Clipboard is open) and data-tone
+   (ok | busy | err | off); on the stage data-clip (the Clipboard is open), data-tray (it has no
+   files) and data-drag (a file is held over it, written by the app).
+
+   The card is a container, not a button: .dk-clipopen is stretched over it (its ::after), and the
+   state line's button (set up / details) sits above that. Unscoped: the phone lists it too. */
+.dk-clip {
+  position: relative; box-sizing: border-box; margin: 4px 0 6px; padding: 13px 14px 12px; border-radius: 12px;
+  background: var(--clip-bg, rgba(205,214,244,.025)); border: 1px solid var(--clip-line, rgba(205,214,244,.11));
+  color: var(--text, #cdd6f4); font-size: 14px; line-height: 1.45;
+  --clip-state-fg: var(--clip-mute, #8f92a8);
+}
+.dk-clip:not([data-on="1"]):hover { border-color: var(--clip-open-line, rgba(203,166,247,.32)); }
+.dk-clip[data-on="1"] {
+  background: var(--clip-open-bg, rgba(203,166,247,.08)); border-color: var(--clip-open-line, rgba(203,166,247,.32));
+  --clip-state-fg: var(--clip-open-mute, #8f92a8);
+}
+.dk-clipopen {
+  display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit;
+  text-align: left; cursor: pointer; -webkit-appearance: none; appearance: none;
+}
+.dk-clipopen::after { content: ''; position: absolute; inset: -1px; border-radius: 12px; }
+.dk-clipopen:focus-visible { outline: none; }
+.dk-clipopen:focus-visible::after { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 1px; }
+.dk-cliphead { display: flex; align-items: center; gap: 8px; }
+.dk-clipglyph { flex: none; font-family: var(--serif, Georgia, serif); font-size: 17px; font-weight: 600; line-height: 1; color: var(--clip-ink, #cba6f7); }
+.dk-clipname {
+  flex: 1 1 auto; min-width: 0; font-family: var(--serif, Georgia, serif); font-size: 16px; font-weight: 600; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dk-clippill {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px 3px 6px; border-radius: 99px;
+  background: var(--clip-pill-bg, rgba(203,166,247,.14)); color: var(--clip-ink, #cba6f7);
+  font-size: 10px; font-weight: 700; line-height: 1.45; letter-spacing: .06em; text-transform: uppercase;
+}
+.dk-clip[data-on="1"] .dk-clippill { background: var(--clip-open-pill-bg, rgba(203,166,247,.14)); }
+.dk-clippill .dk-ic { width: 11px; height: 11px; stroke-width: 2; }
+.dk-clipsnip {
+  display: block; margin-top: 5px; font-size: 13px; color: var(--clip-snip, #9399b2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dk-clipsnip[data-empty="1"] { font-style: italic; }
+.dk-clipstate { display: flex; align-items: center; gap: 7px; margin-top: 9px; font-size: 11.5px; line-height: 1.45; color: var(--clip-state-fg); }
+/* the dot: hollow while not set up or waiting, the ok dot with its halo when synced, filled on an error */
+.dk-clipdot { flex: none; width: var(--ok-dot, 6px); height: var(--ok-dot, 6px); border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; }
+.dk-clip[data-tone="ok"] .dk-clipdot { background: var(--clip-ok, #a6e3a1); box-shadow: 0 0 0 var(--ok-ring, 3px) var(--ok-halo, rgba(166,227,161,.14)); }
+.dk-clip[data-tone="err"] .dk-clipstate { color: var(--clip-err, #f38ba8); }
+.dk-clip[data-tone="err"] .dk-clipdot { background: currentColor; box-shadow: none; }
+.dk-clipword { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-clipfix {
+  position: relative; z-index: 1; flex: none; margin: -3px -6px -3px auto; padding: 3px 6px; border: 0; border-radius: 6px;
+  background: none; font: inherit; font-weight: 600; color: var(--clip-ink, #cba6f7); cursor: pointer;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px;
+}
+.dk-clipfix:hover { background: var(--fill-2, rgba(205,214,244,.07)); }
+.dk-clipfix:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 0; }
+
+/* the pinned ⇄ tab: first in the strip, no close button, a tab like the others (fill, hover, the
+   paper when open). While the strip overflows it stays at its left end. */
+.dk-pin {
+  flex: none; box-sizing: border-box; display: flex; align-items: center; height: 35px; margin-bottom: 1px;
+  border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; background: var(--tab-bg, #181825);
+  color: var(--pin-ink, #cba6f7); cursor: pointer;
+}
+.dk-pin:hover { background: var(--tab-hover-bg, #1b1b2a); }
+.dk-pin[data-on="1"] {
+  height: 38px; margin-bottom: 0; background: var(--tab-on-bg, #1e1e2e); border-color: var(--tab-on-line, rgba(205,214,244,.11));
+  border-top-color: var(--accent-deep, #cba6f7); box-shadow: inset 0 1px 0 var(--accent-deep, #cba6f7);
+}
+.dk-pinlabel {
+  display: grid; place-items: center; height: 100%; margin: 0; padding: 0 13px; border: 0; border-radius: inherit; background: none;
+  font-family: var(--serif, Georgia, serif); font-size: 16px; font-weight: 600; line-height: 1; color: inherit; cursor: pointer;
+}
+.dk-pinlabel:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: -2px; }
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin { position: sticky; left: 0; z-index: 1; }
+/* The tabs that scroll under it are hidden by a patch of bar around it (the strip's left padding,
+   the gap to the next tab, the 3px an open tab stands taller). The pin is its own stacking
+   context, and a negative z-index child paints OVER its root's background, so while it is sticky
+   its tab shape moves to ::after, painted after the patch (::before) and under the ⇄. Both stop
+   above the sheet's hairline unless the pin is open (then its paper covers the hairline, as an
+   open tab's does). */
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin { background: none; border-color: transparent; box-shadow: none; }
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin::before,
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin::after { content: ''; position: absolute; z-index: -1; pointer-events: none; }
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin::before { left: -11px; right: -4px; top: -20px; bottom: 0; background: var(--tabs-bg, #11111b); }
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin::after {
+  left: -1px; right: -1px; top: -1px; bottom: 0; border-radius: 9px 9px 0 0; background: var(--tab-bg, #181825);
+}
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin:hover::after { background: var(--tab-hover-bg, #1b1b2a); }
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin[data-on="1"]::before { bottom: 1px; }
+html:not(.tk-compact) .dk-tabs[data-over="1"] .dk-pin[data-on="1"]::after {
+  box-sizing: border-box; background: var(--tab-on-bg, #1e1e2e); border: 1px solid var(--tab-on-line, rgba(205,214,244,.11)); border-bottom: 0;
+  border-top-color: var(--accent-deep, #cba6f7); box-shadow: inset 0 1px 0 var(--accent-deep, #cba6f7);
+}
+
+/* the sheet's eyebrow on the Clipboard: what it is (a lock and "Encrypted · syncs between your
+   machines" only while the relay is set up here; otherwise "Not set up" and the way to set it up) */
+.dk-cliplock { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute, #82869e); white-space: nowrap; }
+.dk-cliplock .dk-ic { width: 13px; height: 13px; color: var(--accent-ink, #cba6f7); }
+.dk-cliplock[data-on="0"] .dk-ic { color: var(--icon, #7f849c); }
+.dk-cliplocktext { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dk-cliplink {
+  flex: none; margin: 0 0 0 2px; padding: 2px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-weight: 600;
+  color: var(--accent-ink, #cba6f7); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px;
+}
+.dk-cliplink:hover { background: var(--fill-1, rgba(205,214,244,.05)); }
+.dk-cliplink:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 1px; }
+.dk-cliptitle { display: none; }
+
+/* desk: a fixed "⇄ Clipboard" title in place of the title row (#title stays mounted, hidden,
+   holding "⇄ Clipboard", so a commit never renames the note) */
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-titlerow { display: none; }
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-cliptitle {
+  display: block; margin: 0; font-family: var(--serif, Georgia, serif); font-size: calc(var(--edsize, 17px) * 2.35);
+  font-weight: 600; line-height: 1.12; letter-spacing: -0.018em; color: var(--text, #cdd6f4);
+}
+.dk-cliptitle > .dk-clipglyph { font-size: inherit; font-weight: 500; line-height: inherit; margin-right: 12px; color: var(--accent-deep, #cba6f7); }
+
+/* the drop tray (desk). The page is a grid on the Clipboard so that #ed and the tray share ONE
+   cell: the tray lies over the empty #ed (which stretches to the cell) and lets the pointer
+   through, so a click, a paste or a dropped file lands in #ed itself (the extras layer's drop:
+   Attach.addOrInline). It shows only while #ed is :empty and the Clipboard has no files; the
+   first keystroke hides it with no render. */
+.dk-tray { display: none; }
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-page {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "eye" "ttl" "meta" "ed" "atts";
+}
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-eyebrow { grid-area: eye; }
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-cliptitle { grid-area: ttl; }
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-meta { grid-area: meta; }
+html:not(.tk-compact) .dk-stage[data-clip="1"] #ed { grid-area: ed; }
+html:not(.tk-compact) .dk-stage[data-clip="1"] .dk-atts { grid-area: atts; }
+html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"] #ed:empty + .dk-tray {
+  grid-area: ed; align-self: start; z-index: 1; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 42px 28px 36px; border: 1.5px dashed var(--tray-line, rgba(205,214,244,.14)); border-radius: 16px;
+  background: var(--tray-bg, none); font-size: 13.5px; line-height: 1.45;
+}
+/* under the tray the empty note has no placeholder: the tray is its face. With the focus in it
+   the tray's edge takes the accent (ready to paste), as it does while a file is held over it.
+   NEVER key an INHERITED property (caret-color, color, font…) on #ed:empty: a paste lands while
+   :empty still matches, and Chromium keeps the pasted text looking as it did by wrapping it in
+   a span carrying that computed value. `caret-color: transparent` here stored
+   <span style="caret-color: rgba(0, 0, 0, 0);"> in every plain paste into the empty Clipboard
+   (QA FAIL-2, 2026-10-01). The caret shows in the tray; that is the price. */
+html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"] #ed:empty::before { content: none; }
+html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"] #ed:empty:focus + .dk-tray { border-color: var(--tray-drag-line, #cba6f7); }
+html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"][data-drag="1"] #ed:empty + .dk-tray {
+  border-style: solid; border-color: var(--tray-drag-line, #cba6f7); background: var(--accent-soft, rgba(203,166,247,.14));
+}
+.dk-traydisc {
+  width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--tray-ink, #cba6f7); background: var(--tray-disc-bg, rgba(203,166,247,.08)); box-shadow: inset 0 0 0 1px var(--tray-disc-ring, rgba(203,166,247,.14));
+}
+.dk-traydisc .dk-ic { width: 22px; height: 22px; }
+.dk-traytitle { margin-top: 16px; font-family: var(--serif, Georgia, serif); font-size: 21px; font-weight: 500; line-height: 1.3; color: var(--tray-title, #bac2de); }
+.dk-traysub { margin-top: 6px; max-width: 42ch; font-size: 13.5px; line-height: 1.55; color: var(--tray-sub, #82869e); }
+.dk-trayhints { margin-top: 20px; display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--tray-sub, #82869e); }
+.dk-trayhint { display: inline-flex; align-items: center; gap: 6px; }
+.dk-trayhint .dk-ic { width: 13px; height: 13px; }
+.dk-traykbd {
+  display: inline-block; font: var(--kbd-weight, 500) 11px/1 var(--kbd-family, system-ui, sans-serif); color: var(--tray-kbd-fg, #82869e);
+  padding: 3px 5px; border-radius: 5px; background: var(--kbd-bg, rgba(205,214,244,.05)); border: 1px solid var(--kbd-line, rgba(205,214,244,.07));
+}
+@container sheet (max-width: 520px) { html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"] #ed:empty + .dk-tray { padding: 30px 18px 26px; } }
+
+/* ================= Settings (phase 6): OptionD-Settings / OptionD-Settings-Honey =================
+   A modal dialog over a scrim: header, two columns (theme, accent, editor | live preview, AI
+   cleanup), then the full-width "Where your notes live" band. The dialog is the sheet's paper; the
+   band is the index colour. One markup on every width: two columns over 1000px, one column at or
+   under it, a full-height sheet on the phone (700px, the app's compact threshold) with 44px
+   targets. Unscoped on purpose (the phone shows it too); the phone's rules are the media query at
+   the end. A theme card draws its OWN palette from custom properties (--t-*), never the theme in
+   force. Element resets are zero specificity, as the rail's. */
+/* On the desk the SCRIM scrolls when the dialog is taller than the window (a 900px-high window:
+   the mockups' dialog is 950px; the dialog runs off the window's foot, which says "scroll"). Its
+   scrollbar is hidden: the app's 9px ::-webkit-scrollbar is not an overlay, and its gutter put
+   the centred dialog on a half pixel (every hairline blurred across two pixels, seen in Agent
+   Brave); inside the dialog a bar would cut a strip off the band. Wheel, trackpad, keyboard and
+   Tab (the focused control is scrolled into view) all scroll it. The dialog is centred by auto
+   margins, which never push its top out of reach the way align-items: center does. */
+.dk-setscrim {
+  position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-start; justify-content: center; padding: 24px;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  background: var(--scrim, rgba(8,8,14,.7)); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+}
+.dk-setscrim::-webkit-scrollbar { display: none; }
+.dk-set, .dk-set * { box-sizing: border-box; }
+:where(.dk-set) :where(button, input) {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; border-radius: 0;
+  cursor: pointer; -webkit-appearance: none; appearance: none; text-align: inherit;
+}
+.dk-set {
+  position: relative; flex: none; width: min(1000px, 100%); margin: auto;
+  display: flex; flex-direction: column; overflow: hidden; outline: none;
+  background: var(--sheet-bg, #1e1e2e); color: var(--text, #cdd6f4); font-size: 14px; line-height: 1.45;
+  border: 1px solid var(--line-2, rgba(205,214,244,.11)); border-radius: 18px;
+  box-shadow: var(--dialog-shadow, 0 60px 120px -30px rgba(0,0,0,.85));
+  animation: pop .16s ease-out;
+}
+.dk-set button:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 2px; }
+
+.dk-sethead { flex: none; display: flex; align-items: flex-start; gap: 16px; padding: 26px 24px 6px 32px; }
+.dk-setheadtext { flex: 1 1 auto; min-width: 0; }
+.dk-settitle { margin: 0; font-family: var(--serif, Georgia, serif); font-size: 27px; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em; color: var(--text, #cdd6f4); }
+.dk-setsum { margin: 5px 0 0; font-size: 12.5px; color: var(--mute, #82869e); }
+.dk-setx { flex: none; display: flex; align-items: center; gap: 8px; }
+.dk-setesc {
+  display: inline-block; font: 500 11px/1 var(--kbd-family, system-ui, sans-serif); color: var(--esc-fg, #8c90a6);
+  padding: 3px 5px; border-radius: 5px; background: var(--set-esc-bg, rgba(205,214,244,.05)); border: 1px solid var(--set-esc-line, rgba(205,214,244,.07));
+}
+.dk-setclose { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--set-x-fg, #82869e); background: var(--set-tile, rgba(205,214,244,.05)); }
+.dk-setclose:hover { background: var(--fill-2, rgba(205,214,244,.07)); color: var(--text, #cdd6f4); }
+
+.dk-setbody { flex: none; }
+.dk-setcols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 36px; padding: 16px 32px 32px; }
+.dk-setleft { min-width: 0; display: flex; flex-direction: column; gap: 28px; }
+.dk-setright { min-width: 0; display: flex; flex-direction: column; }
+.dk-seth {
+  margin: 0 0 12px; display: flex; align-items: baseline; gap: 10px;
+  font-size: var(--label-size, 11px); letter-spacing: var(--label-track, .09em); text-transform: uppercase; font-weight: 600; color: var(--mute, #82869e);
+}
+.dk-setnote { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; }
+.dk-prevhead { align-items: center; justify-content: space-between; }
+
+/* theme cards: a window in the theme's own colours (rail | index | sheet), the accent it would open in */
+.dk-themes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.dk-themecard { min-width: 0; display: flex; flex-direction: column; gap: 8px; text-align: center; font-size: 12px; color: var(--set-label, #a6adc8); border-radius: 10px; }
+.dk-themecard[data-on="1"] { font-weight: var(--on-weight, 600); color: var(--text, #cdd6f4); }
+.dk-thumb {
+  position: relative; display: grid; grid-template-columns: 17% 31% 1fr; height: 66px; border-radius: 10px; overflow: hidden;
+  background: var(--t-sheet); box-shadow: var(--thumb-ring, inset 0 0 0 1px rgba(205,214,244,.1));
+}
+.dk-themecard:not([data-on="1"]):hover .dk-thumb { box-shadow: var(--thumb-ring, inset 0 0 0 1px rgba(205,214,244,.1)), 0 0 0 2px var(--sheet-bg, #1e1e2e), 0 0 0 3px var(--line-2, rgba(205,214,244,.11)); }
+.dk-themecard[data-on="1"] .dk-thumb { box-shadow: 0 0 0 2px var(--sheet-bg, #1e1e2e), 0 0 0 4px var(--swatch-ring, #cba6f7); }
+.dk-set .dk-themecard:focus-visible { outline: none; }
+.dk-themecard:focus-visible .dk-thumb { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 6px; }
+.dk-thumbrail { background: var(--t-rail); }
+.dk-thumbindex { display: flex; flex-direction: column; gap: 6px; padding: 10px 5px 0; background: var(--t-index); }
+.dk-thumbsheet { display: flex; flex-direction: column; gap: 6px; padding: 9px 6px 0 8px; background: var(--t-sheet); }
+.dk-tl { display: block; height: 3px; border-radius: 2px; background: var(--t-text); opacity: .3; }
+.dk-tl-acc { background: var(--t-accent); opacity: .9; }
+.dk-tl-head { width: 62%; height: 5px; margin-bottom: 2px; opacity: .85; }
+.dk-tl-link { width: 34%; background: var(--t-accent); opacity: 1; }
+.dk-thumbcheck {
+  position: absolute; top: 6px; right: 6px; width: 17px; height: 17px; border-radius: 50%; display: none; place-items: center;
+  background: var(--primary-bg, #cba6f7); color: var(--primary-icon, #1e1e2e);
+}
+.dk-themecard[data-on="1"] .dk-thumbcheck { display: grid; }
+.dk-thumbcheck .dk-ic { width: 11px; height: 11px; stroke-width: 2.8; }
+
+/* accent swatches: the theme's own accents only; the chosen one is ringed and ticked */
+.dk-accents { display: flex; flex-wrap: wrap; gap: 10px; }
+.dk-accsw { position: relative; width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%; }
+.dk-swdisc {
+  width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--sw); color: var(--swatch-check, #1e1e2e); transition: transform .12s ease;
+}
+.dk-swdisc .dk-ic { width: 15px; height: 15px; stroke-width: 2.6; visibility: hidden; }
+.dk-accsw[data-on="1"] .dk-swdisc { box-shadow: 0 0 0 2px var(--sheet-bg, #1e1e2e), 0 0 0 4px var(--swatch-ring, #cba6f7); }
+.dk-accsw[data-on="1"] .dk-ic { visibility: visible; }
+.dk-accsw:not([data-on="1"]):hover .dk-swdisc { transform: scale(1.1); }
+.dk-set .dk-accsw:focus-visible { outline-offset: 5px; border-radius: 50%; }
+
+/* the editor block: label column + controls */
+.dk-setrows { display: flex; flex-direction: column; gap: 14px; }
+.dk-setrow { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 14px; }
+.dk-setlabel { font-size: 13px; color: var(--set-label, #a6adc8); }
+.dk-faces { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.dk-widths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dk-opt {
+  min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; border-radius: 10px;
+  border: 1px solid var(--opt-line, rgba(205,214,244,.11)); background: var(--opt-bg, rgba(205,214,244,.02));
+}
+.dk-opt:not([data-on="1"]):hover { background: var(--fill-1, rgba(205,214,244,.05)); }
+.dk-opt[data-on="1"] { border-color: var(--opt-on-line, #cba6f7); background: var(--opt-on-bg, rgba(203,166,247,.08)); }
+.dk-face { padding: 10px 6px 9px; }
+.dk-width { align-items: stretch; padding: 10px 8px 8px; }
+.dk-optname { font-size: 11.5px; color: var(--opt-mute, #82869e); }
+.dk-opt[data-on="1"] .dk-optname { font-weight: var(--on-weight, 600); color: var(--opt-on-fg, #cba6f7); }
+.dk-faceaa { display: flex; align-items: center; justify-content: center; height: 30px; font-size: 25px; line-height: 1; color: var(--text, #cdd6f4); }
+.dk-faceaa[data-k="mono"] { font-size: 22px; }
+.dk-widthlines { height: 26px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; }
+.dk-widthlines > span { display: block; height: 3px; width: var(--wl, 58%); border-radius: 2px; background: var(--faint, #6c7086); }
+.dk-widthlines > span:last-child { width: calc(var(--wl, 58%) * .6); }
+.dk-width[data-on="1"] .dk-widthlines > span { background: var(--accent-deep, #cba6f7); }
+
+/* Note list: two cards in the line width cards' columns. The glyph is a little index: bold bars
+   are titles, thin ones preview lines (odd / even children; each option shows its own) */
+.dk-rowopts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dk-rowopt { align-items: stretch; padding: 10px 8px 8px; }
+.dk-rowglyph { height: 26px; width: 62%; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+.dk-rowglyph > span { display: block; flex: none; border-radius: 2px; background: var(--faint, #6c7086); }
+.dk-rowglyph > span:nth-child(odd) { height: 3px; }
+.dk-rowglyph > span:nth-child(even) { height: 2px; width: 100%; margin-top: 3px; opacity: .5; }
+.dk-rowglyph > span:nth-child(1) { width: 74%; }
+.dk-rowglyph > span:nth-child(3) { width: 56%; margin-top: 6px; }
+.dk-rowglyph > span:nth-child(5) { width: 66%; margin-top: 6px; }
+.dk-rowopt[data-key="title"] .dk-rowglyph > span:nth-child(even),
+.dk-rowopt[data-key="line"] .dk-rowglyph > span:nth-child(n+5) { display: none; }
+.dk-rowopt[data-on="1"] .dk-rowglyph > span { background: var(--accent-deep, #cba6f7); }
+/* Text size: three cards in the same columns. Each "Aa" is the list's title face at 1.5x the size
+   that card sets (--row-title, above), sitting on one shared baseline so the steps read at a glance */
+.dk-lsizes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dk-lsize { padding: 10px 8px 8px; }
+.dk-lsizeaa {
+  height: 26px; display: flex; align-items: flex-end; justify-content: center;
+  font-family: var(--serif, Georgia, serif); font-size: calc(1.5 * var(--row-title, 13.5px)); font-weight: 600; line-height: .9;
+  color: var(--text, #cdd6f4);
+}
+.dk-lsize[data-on="1"] .dk-lsizeaa { color: var(--opt-on-fg, #cba6f7); }
+
+/* text size: A− · a real range input over the size steps · A+ · the value */
+.dk-size { min-width: 0; display: flex; align-items: center; gap: 12px; }
+.dk-sizebtn {
+  width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 8px;
+  border: 1px solid var(--line-2, rgba(205,214,244,.11)); background: var(--size-btn-bg, transparent);
+  font-family: var(--serif, Georgia, serif); line-height: 1; color: var(--text-2, #bac2de);
+}
+.dk-sizebtn:hover { background: var(--fill-1, rgba(205,214,244,.05)); }
+.dk-sizedown { font-size: 12px; }
+.dk-sizeup { font-size: 17px; }
+.dk-sizeval { min-width: 42px; text-align: right; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text, #cdd6f4); }
+.dk-set .dk-range { flex: 1 1 auto; min-width: 0; height: 24px; background: transparent; cursor: pointer; }
+.dk-range:focus-visible { outline: none; }
+/* the filled part ends under the thumb's centre: 8px (half a thumb) + the travel x the step's share */
+.dk-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 4px;
+  background: linear-gradient(var(--accent, #cba6f7), var(--accent, #cba6f7)) 0 0 / calc(8px + (100% - 16px) * var(--pct, 0.5)) 100% no-repeat, var(--range-track, #313244);
+}
+.dk-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%;
+  background: var(--text, #cdd6f4); box-shadow: 0 0 0 4px var(--range-halo, rgba(203,166,247,.32));
+}
+.dk-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--range-halo, rgba(203,166,247,.32)), 0 0 0 6px var(--accent-deep, #cba6f7); }
+.dk-range::-moz-range-track { height: 4px; border-radius: 4px; background: var(--range-track, #313244); }
+.dk-range::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--accent, #cba6f7); }
+.dk-range::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--text, #cdd6f4); box-shadow: 0 0 0 4px var(--range-halo, rgba(203,166,247,.32)); }
+.dk-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px var(--range-halo, rgba(203,166,247,.32)), 0 0 0 6px var(--accent-deep, #cba6f7); }
+
+/* live preview: the newest note in the chosen face and size; its column is the chosen line width
+   as a share of the widest (--pw), so Narrow / Medium / Wide visibly change the measure */
+.dk-preview { padding: 22px 24px 26px; border-radius: 14px; background: var(--index-bg, #181825); border: 1px solid var(--opt-line, rgba(205,214,244,.11)); }
+.dk-prevcol { width: var(--pw, 80%); margin: 0 auto; transition: width .18s ease; }
+.dk-measure { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 10.5px; color: var(--mute, #82869e); }
+.dk-mline { flex: 1 1 auto; height: 7px; border: 1px solid var(--measure-line, #45475a); border-top: 0; border-right: 0; }
+.dk-mline-r { border-left: 0; border-right: 1px solid var(--measure-line, #45475a); }
+.dk-mlabel { flex: none; white-space: nowrap; }
+.dk-prevmeta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--mute, #82869e); }
+.dk-prevmeta .dk-dot { width: 6px; height: 6px; }
+.dk-prevtitle {
+  margin: 6px 0 0; font-family: var(--edfont, Georgia, serif); font-size: calc(var(--ps, 17px) * 1.47); font-weight: 600;
+  line-height: 1.2; letter-spacing: -0.01em; color: var(--text, #cdd6f4); overflow-wrap: anywhere;
+}
+.dk-prevbody { margin-top: 12px; font-family: var(--edfont, Georgia, serif); font-size: var(--ps, 17px); line-height: 1.7; color: var(--text-2, #bac2de); }
+.dk-prevp { margin: 0; overflow-wrap: anywhere; }
+.dk-prevp[data-last="1"]::after {
+  content: ''; display: inline-block; width: 2px; height: 1.1em; margin-left: 1px; vertical-align: -0.18em; border-radius: 1px;
+  background: var(--accent-deep, #cba6f7);
+}
+.dk-prevcap { margin-top: 12px; font-size: 12px; color: var(--mute, #82869e); text-align: center; }
+
+/* AI cleanup (not in the mockups: its keys used to be reachable only from a note's More menu
+   and the slash menu; Settings links to them too) */
+.dk-setai, .dk-setnews {
+  margin-top: 26px; display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px 12px 12px; border-radius: 11px;
+  border: 1px solid var(--opt-line, rgba(205,214,244,.11)); background: var(--opt-bg, rgba(205,214,244,.02));
+}
+.dk-setaitext, .dk-newstext { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.dk-setaititle, .dk-newsname { font-size: 13px; font-weight: 600; color: var(--text, #cdd6f4); }
+.dk-setaisub, .dk-newsline { font-size: 11.5px; line-height: 1.45; color: var(--opt-mute, #82869e); }
+/* What's New sits right under AI cleanup, the same card */
+.dk-setnews { margin-top: 12px; }
+.dk-setaisub[data-tone="warn"] { color: var(--warn-ink, #fab387); }
+.dk-settile { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--set-tile, rgba(205,214,244,.05)); color: var(--text-2, #bac2de); }
+.dk-setlink, .dk-newslink { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--node-link, #cba6f7); }
+.dk-setlink .dk-ic, .dk-newslink .dk-ic { width: 13px; height: 13px; }
+.dk-setlink:hover > span, .dk-newslink:hover > span { text-decoration: underline; text-underline-offset: 2px; }
+.dk-setai .dk-setlink, .dk-setnews .dk-newslink { margin-top: 6px; }
+
+/* where your notes live: the map (the node your notes are on is tinted) and the action cards */
+.dk-setlive { padding: 26px 32px 30px; background: var(--index-bg, #181825); border-top: 1px solid var(--line, rgba(205,214,244,.07)); }
+.dk-livehead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; }
+.dk-livetitle { margin: 0; font-family: var(--serif, Georgia, serif); font-size: 19px; font-weight: 600; line-height: 1.3; color: var(--text, #cdd6f4); }
+.dk-livesub { margin: 0; font-size: 12.5px; color: var(--mute, #82869e); }
+.dk-map { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); margin-top: 16px; }
+.dk-node {
+  min-width: 0; padding: 14px 15px 15px; border-radius: 12px;
+  border: 1px solid var(--opt-line, rgba(205,214,244,.11)); background: var(--node-bg, #1e1e2e);
+}
+.dk-node[data-on="1"] { border-color: var(--node-on-line, rgba(203,166,247,.32)); background: var(--node-on-bg, #1e1e2e); }
+.dk-nodehead { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--text, #cdd6f4); }
+.dk-nodehead .dk-ic { color: var(--chip-icon, #9399b2); }
+.dk-node[data-on="1"] .dk-nodehead .dk-ic { color: var(--accent-ink, #cba6f7); }
+.dk-nodeglyph { width: 16px; flex: none; text-align: center; font-family: var(--serif, Georgia, serif); font-size: 15px; font-weight: 600; line-height: 1; color: var(--accent-ink, #cba6f7); }
+.dk-nodemain { margin-top: 9px; font-family: var(--serif, Georgia, serif); font-size: 15px; font-weight: 600; color: var(--text, #cdd6f4); overflow-wrap: anywhere; }
+.dk-nodesub { margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--node-sub, #82869e); overflow-wrap: anywhere; }
+.dk-node[data-on="1"] .dk-nodesub { color: var(--node-on-sub, #82869e); }
+.dk-node[data-tone="warn"] .dk-nodesub { color: var(--warn-ink, #fab387); }
+.dk-node[data-tone="err"] .dk-nodesub { color: var(--err-ink, #f38ba8); }
+.dk-node[data-on="1"][data-tone="warn"] .dk-nodesub { color: var(--node-on-warn, #fab387); }
+.dk-node[data-on="1"][data-tone="err"] .dk-nodesub { color: var(--node-on-err, #f38ba8); }
+.dk-node[data-tone="ok"] .dk-nodesub::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 7px; vertical-align: 1px; border-radius: 50%; background: var(--ok, #a6e3a1);
+}
+.dk-mapdash { align-self: center; margin: 0 6px; border-top: 1px dashed var(--map-dash, rgba(205,214,244,.3)); }
+.dk-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.dk-act {
+  min-width: 0; display: flex; align-items: flex-start; gap: 11px; padding: 12px 12px 13px; border-radius: 11px; text-align: left;
+  border: 1px solid var(--line, rgba(205,214,244,.07)); background: var(--act-bg, rgba(205,214,244,.025));
+}
+.dk-act:hover { border-color: var(--line-2, rgba(205,214,244,.11)); }
+.dk-acttext { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dk-acttitle { font-size: 13px; font-weight: 600; color: var(--text, #cdd6f4); }
+.dk-actsub { font-size: 11.5px; color: var(--act-mute, #82869e); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-livefoot { margin: 18px 0 0; max-width: 78ch; font-size: 12px; line-height: 1.6; color: var(--mute, #82869e); }
+
+/* one column at or under 1000px (the preview and AI cleanup follow the editor block) */
+@media (max-width: 1000px) {
+  .dk-setcols { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .dk-setai { margin-top: 16px; }
+}
+@media (max-width: 860px) { .dk-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* the phone: a full-height sheet, every target 44px, the map and the actions stacked */
+@media (max-width: 700px) {
+  .dk-setscrim { padding: 0; align-items: stretch; overflow: hidden; }
+  .dk-set { width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; animation: dk-sheetin .2s ease-out; }
+  /* the sheet scrolls under its header (the 44px close stays in reach) */
+  .dk-setbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .dk-sethead { align-items: center; padding: calc(env(safe-area-inset-top, 0px) + 10px) 10px 10px 16px; border-bottom: 1px solid var(--line, rgba(205,214,244,.07)); }
+  .dk-settitle { font-size: 24px; }
+  .dk-setesc { display: none; }
+  .dk-setclose { width: 44px; height: 44px; border-radius: 12px; }
+  .dk-setcols { padding: 18px 16px 26px; gap: 26px; }
+  .dk-setleft { gap: 26px; }
+  .dk-setrow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .dk-themes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; }
+  .dk-accents { gap: 4px; }
+  .dk-accsw { width: 44px; height: 44px; }
+  .dk-face, .dk-width { min-height: 64px; justify-content: center; }
+  .dk-sizebtn { width: 44px; height: 44px; border-radius: 10px; }
+  .dk-set .dk-range { height: 44px; }
+  .dk-setlink, .dk-newslink { min-height: 44px; margin-top: 2px; }
+  .dk-setai .dk-setlink, .dk-setnews .dk-newslink { margin-top: 0; }
+  .dk-setnews { margin-top: 12px; }
+  .dk-setlive { padding: 22px 16px calc(env(safe-area-inset-bottom, 0px) + 28px); }
+  .dk-map { grid-template-columns: minmax(0, 1fr); }
+  .dk-mapdash { justify-self: center; height: 14px; margin: 0; border-top: 0; border-left: 1px dashed var(--map-dash, rgba(205,214,244,.3)); }
+  .dk-actions { grid-template-columns: minmax(0, 1fr); }
+  .dk-act { min-height: 56px; align-items: center; }
+}
+@keyframes dk-sheetin { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dk-set { animation: none; } .dk-prevcol, .dk-swdisc { transition: none; } }
+@supports selector(::-webkit-scrollbar) { @media (max-width: 700px) { .dk-setbody { overflow-y: scroll; } } }
+
+/* ---- What's New (2026-11-02): the popup on a new build's first launch, and Settings › What's New ----
+   One dialog for both (data-mode new | all). Above Settings (z 75 over its 70): opened from there
+   its scrim dims at three quarters and does not blur, as Settings' own scrim is already under it
+   (at half, Settings' text read through at full strength). Each release is a block: its date (the
+   serif headline) and version, a Current tag on the build this device runs, then
+   "New features" and "Bug fixes" as separate lists. Features are marked with a filled accent dot,
+   fixes with a hollow ring, so the two read apart by shape as well as by their labels. Unscoped:
+   the phone shows the same dialog as a bottom sheet (the 700px query at the end). Element resets
+   are zero specificity, as in Settings. Every colour is an existing role token. */
+.dk-newsscrim {
+  position: fixed; inset: 0; z-index: 75; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: var(--scrim, rgba(8,8,14,.7)); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+}
+.dk-newsscrim[data-over="1"] { background: color-mix(in srgb, var(--scrim, rgba(8,8,14,.7)) 75%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.dk-news, .dk-news * { box-sizing: border-box; }
+:where(.dk-news) :where(button) {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; border-radius: 0;
+  cursor: pointer; -webkit-appearance: none; appearance: none; text-align: inherit;
+}
+.dk-news {
+  position: relative; flex: none; width: min(600px, 100%); max-height: min(780px, 100%);
+  display: flex; flex-direction: column; overflow: hidden; outline: none;
+  background: var(--sheet-bg, #1e1e2e); color: var(--text, #cdd6f4); font-size: 14px; line-height: 1.45;
+  border: 1px solid var(--line-2, rgba(205,214,244,.11)); border-radius: 18px;
+  box-shadow: var(--dialog-shadow, 0 60px 120px -30px rgba(0,0,0,.85));
+  animation: pop .16s ease-out;
+}
+.dk-news button:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 2px; }
+.dk-newshead { flex: none; display: flex; align-items: flex-start; gap: 16px; padding: 24px 20px 16px 28px; border-bottom: 1px solid var(--line, rgba(205,214,244,.07)); }
+.dk-newsheadtext { flex: 1 1 auto; min-width: 0; }
+.dk-newstitle { margin: 0; font-family: var(--serif, Georgia, serif); font-size: 24px; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em; color: var(--text, #cdd6f4); }
+.dk-newssub { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--mute, #82869e); }
+.dk-newsbody {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 28px; outline: none;
+  scrollbar-width: none;
+}
+.dk-newsbody::-webkit-scrollbar { display: none; }
+.dk-newsbody:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-deep, #cba6f7); }
+.dk-rel { padding: 20px 0 22px; content-visibility: auto; contain-intrinsic-size: auto 220px; }
+.dk-rel + .dk-rel { border-top: 1px solid var(--line, rgba(205,214,244,.07)); }
+.dk-relhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
+.dk-reltitle { margin: 0; font-family: var(--serif, Georgia, serif); font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--text, #cdd6f4); }
+.dk-relver { font-size: 12px; color: var(--mute, #82869e); font-variant-numeric: tabular-nums; }
+.dk-reltag {
+  align-self: center; margin-left: auto; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--accent-deep, #cba6f7);
+  font-size: 10px; font-weight: 700; line-height: 1.4; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-ink, #cba6f7);
+}
+.dk-relsec {
+  margin: 16px 0 8px; font-size: var(--label-size, 11px); letter-spacing: var(--label-track, .09em); text-transform: uppercase;
+  font-weight: 600; line-height: 1.4; color: var(--mute, #82869e);
+}
+.dk-rellist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
+.dk-relitem { position: relative; padding-left: 18px; font-size: 13.5px; line-height: 1.55; color: var(--text-2, #bac2de); overflow-wrap: anywhere; }
+.dk-relitem::before {
+  content: ''; position: absolute; left: 2px; top: calc(.775em - 3.5px); width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent-deep, #cba6f7);
+}
+.dk-rellist[data-kind="fix"] .dk-relitem::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--mute, #82869e); }
+.dk-newsfoot {
+  flex: none; display: flex; align-items: center; gap: 16px; padding: 14px 20px 14px 28px;
+  border-top: 1px solid var(--line, rgba(205,214,244,.07)); background: var(--index-bg, #181825);
+}
+.dk-newsnote { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--mute, #82869e); }
+.dk-newsok {
+  flex: none; margin-left: auto; height: 34px; padding: 0 18px; border-radius: 9px; text-align: center;
+  background: var(--primary-bg, #cba6f7); color: var(--primary-fg, #1e1e2e); font-size: 13px; font-weight: 600;
+}
+.dk-newsok:hover { filter: brightness(1.08); }
+/* the phone: a bottom sheet, the release list scrolling between its header and a full-width button */
+@media (max-width: 700px) {
+  .dk-newsscrim { padding: 0; align-items: flex-end; }
+  .dk-news {
+    width: 100%; max-height: calc(100% - env(safe-area-inset-top, 0px) - 20px);
+    border-width: 1px 0 0; border-radius: 18px 18px 0 0; animation: dk-sheetin .2s ease-out;
+  }
+  .dk-newshead { align-items: center; padding: 14px 10px 12px 16px; }
+  .dk-newstitle { font-size: 22px; }
+  .dk-newsbody { padding: 0 16px; }
+  .dk-rel { padding: 18px 0 20px; }
+  .dk-reltitle { font-size: 17px; }
+  .dk-relitem { font-size: 15px; line-height: 1.5; }
+  .dk-newsfoot { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 14px); }
+  .dk-newsnote { text-align: center; }
+  .dk-newsok { width: 100%; height: 46px; margin-left: 0; border-radius: 12px; font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) { .dk-news { animation: none; } }
+
+/* multi-select (2026-10-17): ticked rows and the bulk bar above the list */
+html:not(.tk-compact) .dk-irow[data-pick="1"] { background: var(--sel-bg, rgba(205,214,244,.12)); box-shadow: inset 0 0 0 1.5px var(--accent-deep, #cba6f7); }
+html:not(.tk-compact) .dk-irow[data-pick="1"]:not([data-on="1"]) { content-visibility: visible; }
+.dk-pickbar { flex: none; box-sizing: border-box; min-width: 0; display: flex; align-items: center; gap: 2px; margin: 0 8px 6px; padding: 4px 4px 4px 10px; border-radius: 10px; background: var(--fill-1, rgba(205,214,244,.08)); font-size: 12.5px; color: var(--text, #cdd6f4); }
+.dk-pickn { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; white-space: nowrap; }
+.dk-pickbtn { flex: none; height: 26px; padding: 0 6px; border: none; border-radius: 7px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.dk-pickbtn:hover { background: var(--fill-2, rgba(205,214,244,.12)); }
+.dk-pickbtn:focus-visible { outline: 2px solid var(--accent-deep, #cba6f7); outline-offset: 1px; }
+.dk-pickdel { color: var(--err, #f38ba8); }

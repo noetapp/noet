@@ -1,0 +1,6 @@
+{
+  "name": "noet-browser-tests",
+  "private": true,
+  "description": "Playwright for the browser checks in tests/web, tests/release-web and mcp. The app has no npm dependencies.",
+  "devDependencies": { "playwright": "1.60.0" }
+}

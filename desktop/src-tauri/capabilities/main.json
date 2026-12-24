@@ -1,0 +1,32 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The Noet window: named Noet commands only. No core, file or shell permissions; the one plugin permission lets window.alert show.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-desktop-info",
+    "allow-open-external",
+    "allow-focus-main",
+    "allow-quit-ready",
+    "allow-db-query",
+    "allow-db-exec",
+    "allow-att-put",
+    "allow-att-get",
+    "allow-att-remove",
+    "allow-att-keys",
+    "allow-folder-current",
+    "allow-folder-pick",
+    "allow-folder-dir",
+    "allow-folder-list",
+    "allow-folder-read",
+    "allow-folder-write",
+    "allow-folder-remove",
+    "allow-ai-run",
+    "allow-ai-find",
+    "allow-ai-pick",
+    "allow-ai-http",
+    "allow-ai-key-status",
+    "allow-ai-key-set",
+    "dialog:allow-message"
+  ]
+}

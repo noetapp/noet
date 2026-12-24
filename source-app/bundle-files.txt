@@ -1,0 +1,47 @@
+# Files the noet app bundle ships (one per line). A trailing " v" marks a script
+# whose <script src> (or <link href>: CSS, and changelog.json's What's New link) in Notes.dc.html (and sw.js precache entry) gets the per-build
+# ?v=<build> stamp. Read by ios-app/scripts/stage-web.sh AND scripts/stage-bundle.sh
+# (which the deploy scripts use) — the ONE list (plan §5.1).
+Notes.dc.html
+react.production.min.js v
+react-dom.production.min.js v
+support.js v
+sync-config.js v
+supabase-js.min.js v
+noet-desktop.js v
+noet-platform.js v
+noet-sync-engine.js v
+noet-auth.js v
+noet-openlink.js v
+noet-news.js v
+noet-zip.js v
+noet-mirror.js v
+noet-ai-crypt.js v
+noet-ai-endpoint.js v
+noet-theme.js v
+noet-restore.js v
+noet-devsync-engine.js v
+noet-qr-make.js v
+noet-qr-read.js
+noet-devsync.js v
+noet-extras.js v
+noet-compact.js v
+noet-desk.css v
+noet-compact.css v
+sw.js
+manifest.json
+changelog.json v
+icon.svg
+app-icon.svg
+app-icon-maskable.svg
+apple-touch-icon.png
+index.html
+auth-bridge.html
+pop.html
+nunito-latin-wght-normal.woff2
+nunito-latin-wght-italic.woff2
+OFL-Nunito.txt
+jszip.min.js
+docx-preview.min.js
+xlsx.full.min.js
+pptx-preview.umd.min.js

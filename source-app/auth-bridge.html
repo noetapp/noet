@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>noet — signing in…</title>
+<style>body{background:#1e1e2e;color:#cdd6f4;font:15px -apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}</style>
+</head>
+<body>
+<p>Completing sign-in…</p>
+<script>
+/* OAuth bridge: Supabase only allows redirects to allowlisted URLs, and this
+   domain is the allowlisted one — so sign-ins that START on other copies of
+   the app (e.g. the tailnet-served copy) land here carrying the token hash,
+   and we hand it straight back to the copy that started the flow.
+   Usage: /app/auth-bridge.html?b=<base64url of the starting page URL> */
+(function () {
+  var back = null;
+  try {
+    var m = /[?&]b=([^&]+)/.exec(location.search);
+    if (m) back = decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))));
+  } catch (e) {}
+  if (back && /^https:\/\//.test(back) && location.hash.indexOf('access_token=') >= 0) {
+    location.replace(back + location.hash);
+  } else if (back && /^https:\/\//.test(back) && location.hash.indexOf('error=') >= 0) {
+    location.replace(back + location.hash);
+  } else {
+    // nothing to bridge — plain visit: go to the app on this host
+    location.replace('/app/');
+  }
+})();
+</script>
+</body>
+</html>

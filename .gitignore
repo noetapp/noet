@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.scratch/
+.env
+.env.*
+desktop/www/
+desktop/dist/
+desktop/src-tauri/target/
+ios-app/www/
+ios-app/build/
+
+# Notes data must never be committed
+noet-notes-*.json
+noet-notes-*.zip
+noet-backups/

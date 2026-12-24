@@ -1,0 +1,24 @@
+{
+  "name": "noet-ios",
+  "private": true,
+  "version": "0.1.0",
+  "description": "noet iOS shell (Capacitor 8) - wraps ../source-app, no fork of app logic",
+  "scripts": {
+    "stage": "./scripts/stage-web.sh",
+    "build:sim": "./scripts/build-ios.sh sim"
+  },
+  "dependencies": {
+    "@capacitor-community/sqlite": "^8.1.1",
+    "@capacitor/app": "^8.1.1",
+    "@capacitor/browser": "^8.0.4",
+    "@capacitor/core": "^8.5.2",
+    "@capacitor/file-viewer": "2.0.3",
+    "@capacitor/filesystem": "^8.1.3",
+    "@capacitor/ios": "^8.5.2",
+    "@capacitor/network": "8.0.1",
+    "@capacitor/share": "^8.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2"
+  }
+}

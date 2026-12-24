@@ -1,0 +1,10 @@
+{
+  "appId": "online.noet.app",
+  "appName": "noet",
+  "webDir": "www",
+  "server": { "hostname": "localhost", "iosScheme": "capacitor" },
+  "ios": { "contentInset": "never" },
+  "plugins": {
+    "CapacitorSQLite": { "iosDatabaseLocation": "Library/CapacitorDatabase", "iosIsEncryption": false }
+  }
+}

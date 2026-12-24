@@ -1,0 +1,7 @@
+**
+!source-app/**
+!scripts/stage-bundle.sh
+!docker/**
+!mcp/package.json
+!mcp/package-lock.json
+!mcp/*.js

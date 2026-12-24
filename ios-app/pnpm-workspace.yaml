@@ -1,0 +1,5 @@
+# Patched versions of packages the Capacitor CLI pulls in (build tool only).
+overrides:
+  glob: ^14.0.9
+  minimatch: ^11.0.8
+  semver: ^7.8.6

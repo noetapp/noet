@@ -1,0 +1,17 @@
+{
+  "project_port_blocks": {
+    "noet": {
+      "test_service": 5560,
+      "test_netem_proxy": 5561,
+      "test_web_local": 5562,
+      "test_service_alt": 5563,
+      "test_netem_proxy_alt": 5564,
+      "test_web_compact": 5565,
+      "test_web_compact_base": 5566,
+      "test_service_alt2": 5567,
+      "test_netem_proxy_alt2": 5568,
+      "test_ai_proxy": 5569,
+      "test_ai_upstream": 5570
+    }
+  }
+}
