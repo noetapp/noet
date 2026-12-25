@@ -59,6 +59,12 @@
   #body h3 { font-size: 1.12em; margin: 1em 0 .35em; }
   #body ul, #body ol { margin: .35em 0 .6em; padding-left: 2em; }
   #body li + li { margin-top: 6px; }
+  #body ul[data-checklist] { list-style: none; padding-left: 0; }
+  #body ul[data-checklist] ul[data-checklist] { padding-left: 1.9em; }
+  #body ul[data-checklist] > li { position: relative; padding-left: 2em; }
+  #body ul[data-checklist] > li::before { content: ''; position: absolute; left: .2em; top: .3em; width: 1.05em; height: 1.05em; box-sizing: border-box; border: 1.5px solid var(--accent-deep, #8a5a12); border-radius: .28em; }
+  #body ul[data-checklist] > li[data-check="1"]::before { background: var(--accent-deep, #8a5a12); }
+  #body ul[data-checklist] > li[data-check="1"] { color: var(--mute, #777); text-decoration: line-through; }
   #body ol > li::marker { color: var(--accent-ink, #8a5a12); font-variant-numeric: tabular-nums; }
   #body ul > li::marker { color: var(--accent-deep, #b7791f); }
   #body blockquote { margin: .6em 0; padding: .1em 0 .1em 1em; border-left: 3px solid var(--accent-deep, #b7791f); color: var(--quote-fg, #5d5a50); font-style: italic; }

@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.."
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin"
 node scripts/stage-web.mjs
+# release.sh's copy of the report settings has been staged: do not leave it in this (possibly remote) tree
+if [ "${NOET_REPORT_LOCAL:-}" = 1 ]; then rm -f report-config.local.js; fi
 if [ "${1:-}" = test ]; then
   cargo test --manifest-path src-tauri/Cargo.toml
   exit
@@ -36,8 +38,20 @@ elif [ "$(uname)" = Darwin ]; then
   TRIPLE=universal-apple-darwin
   rm -rf "$TARGET_DIR/$TRIPLE/release/bundle"
   # CI=true: skip the Finder window styling, which needs a logged-in desktop.
-  CI=true "${TAURI[@]}" --target "$TRIPLE" --bundles dmg
+  # NOET_SIGN_IDENTITY (a Developer ID) signs; NOET_NOTARY_PROFILE (a notarytool keychain profile)
+  # then notarizes and staples the .dmg. Without them the app is ad-hoc signed.
+  SIGN=()
+  [ -z "${NOET_SIGN_IDENTITY:-}" ] || SIGN=(--config "{\"bundle\":{\"macOS\":{\"signingIdentity\":\"$NOET_SIGN_IDENTITY\"}}}")
+  CI=true "${TAURI[@]}" ${SIGN[@]+"${SIGN[@]}"} --target "$TRIPLE" --bundles dmg
   cp "$TARGET_DIR/$TRIPLE"/release/bundle/dmg/*.dmg "dist/noet_${VERSION}_universal.dmg"
+  if [ -n "${NOET_NOTARY_PROFILE:-}" ]; then
+    DMG="dist/noet_${VERSION}_universal.dmg"
+    codesign --force --timestamp --sign "$NOET_SIGN_IDENTITY" "$DMG"
+    # notarytool exits 0 on a rejected submission: the status line is the verdict.
+    OUT="$(xcrun notarytool submit "$DMG" --keychain-profile "$NOET_NOTARY_PROFILE" --wait 2>&1)"; echo "$OUT"
+    grep -qE '^ *status: Accepted' <<<"$OUT" || { echo "notarization not accepted" >&2; exit 1; }
+    xcrun stapler staple "$DMG"
+  fi
 else
   rm -rf "$TARGET_DIR/release/bundle"
   "${TAURI[@]}" --bundles appimage,deb

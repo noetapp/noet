@@ -25,9 +25,11 @@ use it from any browser.
 - **Room for agents.** An agent can join your library over MCP, like one more device: see
   [mcp/README.md](mcp/README.md).
 
-**Where things stand.** Writing, folders, attachments, backups, export, device sync, the Docker web app and
-agent access work today. There are no ready-made installers yet, so the desktop app is built from source.
-The iPhone app is also built from source and needs a Mac and Xcode: see [ios-app/](ios-app/README.md).
+**Where things stand.** Writing, folders, checklists, Trash, attachments, backups, export, device sync, the
+Docker web app and agent access work today. Installers for Mac, Windows and Linux are on the
+[releases page](https://github.com/noetapp/noet/releases/latest): the Mac one is signed and notarized, the
+Windows one is not signed yet, so SmartScreen asks before it runs. The iPhone app is built from source and
+needs a Mac and Xcode: see [ios-app/](ios-app/README.md).
 
 ## Install
 
@@ -46,7 +48,10 @@ Open <http://localhost:8080>. That is the whole app, plus your own sync relay.
 To use it from your other devices you need HTTPS: see [Run your own server](docs/guide/self-host.md).
 To use another port, start it with `NOET_PORT=<port>`.
 
-### Desktop app (Mac, Linux)
+### Desktop app
+
+Download an installer from the [releases page](https://github.com/noetapp/noet/releases/latest), or
+build it yourself (Mac, Linux):
 
 You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 24 or newer. On a Mac also the
 Xcode command line tools; on Linux Python 3 and the [Tauri system packages](https://v2.tauri.app/start/prerequisites/).
@@ -59,7 +64,7 @@ desktop/scripts/build.sh
 
 The build leaves its packages in `desktop/dist/`.
 
-- **Mac:** open the `.dmg` and drag noet onto Applications. It is not signed yet.
+- **Mac:** open the `.dmg` and drag noet onto Applications. A copy you build yourself is not signed.
 - **Linux:** install the `.deb` with `sudo apt install ./desktop/dist/noet_*.deb`, or run the `.AppImage`.
 
 More in [Install](docs/guide/install.md).

@@ -6,8 +6,8 @@ or meets your needs.
 *In other words: it's a side project we're sharing because it might be useful to you too.*
 
 **No support.** No support, maintenance or updates are promised. You can report a problem or
-suggest an idea by email to noet.support@gmail.com; reports are read, but there is no commitment
-to reply, fix or respond within any timeframe.
+suggest an idea with "Report a problem" in Settings, or by email to noet.support@gmail.com;
+reports are read, but there is no commitment to reply, fix or respond within any timeframe.
 *We do read them, though. Good ideas have a way of showing up in the next version.*
 
 **Your data and backups.** Your data is stored on your own device, and you are solely

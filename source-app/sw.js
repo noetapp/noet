@@ -4,7 +4,7 @@ const VERSION = 'noet-2026-09-13-auto1';
 // 'delete everything that is not mine' wiped their offline caches. (plan Phase 2, caveat 3)
 const PREFIX = 'noet-';
 const SHELL = ['./', './Notes.dc.html', './support.js', './noet-extras.js', './manifest.json', './pop.html'];
-const ASSETS = ['./icon.svg', './react.production.min.js', './react-dom.production.min.js', './sync-config.js', './supabase-js.min.js', './noet-platform.js', './noet-sync-engine.js', './noet-auth.js', './noet-ai-crypt.js', './noet-theme.js', './nunito-latin-wght-normal.woff2', './nunito-latin-wght-italic.woff2'];
+const ASSETS = ['./icon.svg', './react.production.min.js', './react-dom.production.min.js', './sync-config.js', './supabase-js.min.js', './noet-platform.js', './noet-sync-engine.js', './noet-auth.js', './noet-ai-crypt.js', './noet-theme.js', './noet-zip.js', './noet-attsearch.js', './noet-transcribe.js', './pdf.min.js', './pdf.worker.min.js', './nunito-latin-wght-normal.woff2', './nunito-latin-wght-italic.woff2'];
 
 // Never touch the sync relay with cache logic — it must always hit the network.
 const isRelay = (url) => new URL(url).pathname.endsWith('clipboard.php');

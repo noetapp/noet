@@ -672,7 +672,7 @@ const Sync = {
       if (idx0 >= 0) {
         for (const a of (s.notes[idx0].attachments || [])) {
           if (a.local && !(meta.atts || []).some((x) => x.id === a.id)) {
-            await Attach.removeLocal(a);
+            await Attach.dropBytes(CLIP_ID, a);
           }
         }
       }
@@ -772,42 +772,64 @@ const Attach = {
     const app = window.__noetApp;
     const n = this.activeNote();
     if (!n || !app) { UI.toast('Open a note first.', true); return; }
-    const isClip = n.id === CLIP_ID;
     for (const f of files) {
-      const meta = { id: (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2)), name: this.safeName(f.name), type: f.type || 'application/octet-stream', size: f.size, added: Date.now(), local: false };
-      let wrote = false;
-      const M = mirror();
-      if (M) {
-        // iOS: the bytes go into the app's own attachment store (plan §10); the engine
-        // uploads them as chunked PUTs. meta.local stays false — it means "in this
-        // machine's storage folder" to the web copies that receive this note.
-        try { wrote = await M.addLocal(meta, f); } catch (e) { UI.toast('Could not store file: ' + e.message, true); return; }
-      } else if (this.canStore()) wrote = await this.writeLocal(meta.id, meta.name, f);
-      if (!wrote && !(isClip && Sync.on()) && !Cloud.on()) {
-        UI.toast('No storage folder connected — Settings ▸ Attachments & backups first.', true, 6000);
-        return;
-      }
-      if (wrote && !M) meta.local = true;
-      n.attachments = n.attachments || [];
-      n.attachments.push(meta);
-      // no storage folder but cloud sync on (plan defect 7): the upload IS the storage —
-      // it used to refuse the file outright here
-      if (!wrote && Cloud.on() && !isClip) Cloud.holdAtt(meta, f);
-      // upload to the relay regardless of a local write — an FS-less machine (no
-      // storage folder connected) can attach to the clipboard note by design, but
-      // the old `&& wrote` here skipped the relay upload entirely: the chip synced,
-      // the blob never did, and the receiving machine got "attachment missing"
-      if (isClip && Sync.on()) {
-        Sync.uploadAttachment(meta, f).catch((e) => UI.toast('Upload failed: ' + e.message, true));
-      }
+      const id = crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      if (!(await this.storeFile(n, f, id))) return;
     }
-    n.updated = Date.now();
+    this.commitFiles(n);
+    UI.toast(files.length > 1 ? files.length + ' files attached' : 'Attached ' + (files[0] || {}).name);
+  },
+  /* keep one file's bytes and list it on note `n`; false (and said) when there is nowhere to keep it */
+  async storeFile(n, f, id) {
+    const isClip = n.id === CLIP_ID;
+    const meta = { id, name: this.safeName(f.name), type: f.type || 'application/octet-stream', size: f.size, added: Date.now(), local: false };
+    let wrote = false;
+    const M = mirror();
+    if (M) {
+      // iOS: the bytes go into the app's own attachment store (plan §10); the engine
+      // uploads them as chunked PUTs. meta.local stays false — it means "in this
+      // machine's storage folder" to the web copies that receive this note.
+      try { wrote = await M.addLocal(meta, f); } catch (e) { UI.toast('Could not store file: ' + e.message, true); return false; }
+    } else if (this.canStore()) wrote = await this.writeLocal(meta.id, meta.name, f);
+    if (!wrote && !(isClip && Sync.on()) && !Cloud.on()) {
+      UI.toast('No storage folder connected — Settings ▸ Attachments & backups first.', true, 6000);
+      return false;
+    }
+    if (wrote && !M) meta.local = true;
+    // the note may have been replaced (cleanup, sync) while the bytes were written
+    const now = (liveNotes() || []).find((x) => x.id === n.id) || n;
+    now.attachments = now.attachments || [];
+    now.attachments.push(meta);
+    // no storage folder but cloud sync on (plan defect 7): the upload IS the storage —
+    // it used to refuse the file outright here
+    if (!wrote && Cloud.on() && !isClip) Cloud.holdAtt(meta, f);
+    // upload to the relay regardless of a local write — an FS-less machine (no
+    // storage folder connected) can attach to the clipboard note by design, but
+    // the old `&& wrote` here skipped the relay upload entirely: the chip synced,
+    // the blob never did, and the receiving machine got "attachment missing"
+    if (isClip && Sync.on()) {
+      Sync.uploadAttachment(meta, f).catch((e) => UI.toast('Upload failed: ' + e.message, true));
+    }
+    return true;
+  },
+  commitFiles(n) {
+    const app = window.__noetApp;
+    ((liveNotes() || []).find((x) => x.id === n.id) || n).updated = Date.now();
     // write through the app's own state so its UI + persist cycle stay authoritative
     app.setState({ notes: liveNotes().slice() }, () => app.persist && app.persist());
     Backups.schedule();
     if (Cloud.on()) Cloud.pushDirty();     // the cycle uploads the blob BEFORE it pushes the note
     UI.render();
-    UI.toast(files.length > 1 ? files.length + ' files attached' : 'Attached ' + (files[0] || {}).name);
+  },
+  /* a file for note `noteId`, open or not (transcripts) */
+  async saveToNote(noteId, file, id) {
+    const app = window.__noetApp;
+    if (!app) return false;
+    if (app.flushEditor) app.flushEditor();
+    const n = (liveNotes() || []).find((x) => x.id === noteId);
+    if (!n || !(await this.storeFile(n, file, id))) return false;
+    this.commitFiles(n);
+    return true;
   },
   /* "this machine holds the bytes" (meta.local): the web IndexedDB store FIRST (it works
      without a connected folder), then the storage folder's files/ when one is connected —
@@ -850,6 +872,16 @@ const Attach = {
     } catch (e) { return null; }
   },
   /* both local copies of an attachment's bytes (folder + IndexedDB) */
+  /* notes can share a file (a cleanup archives a copy of the note): its bytes go only with the last one */
+  async dropBytes(noteId, a) {
+    const lists = (n) => (n.attachments || []).some((x) => x.id === a.id);
+    const inUse = () => (liveNotes() || []).some((n) => n.id !== noteId && lists(n));
+    if (inUse()) return;
+    /* a note in the Trash still needs its files; when that cannot be told, keep them */
+    if (window.NoetTrash && (await window.NoetTrash.holds(a.id, noteId).catch(() => true))) return;
+    if (inUse()) return;   // a note can come back from the Trash while it is being read
+    await this.removeLocal(a);
+  },
   async removeLocal(a) {
     const key = a.id + '__' + a.name;
     try { const dir = await FS.dir('files', false); if (dir) await dir.removeEntry(key); } catch (e) {}
@@ -919,7 +951,7 @@ const Attach = {
     if (!n) return;
     const isClip = n.id === CLIP_ID;
     for (const a of (n.attachments || [])) {
-      if (a.local) await this.removeLocal(a);
+      if (a.local) await this.dropBytes(n.id, a);
       if (isClip && Sync.on()) Sync.deleteAttachment(a).catch((e) => UI.toast('Relay delete failed: ' + e.message, true));
     }
     n.attachments = [];
@@ -956,7 +988,7 @@ const Attach = {
       else { const tp = document.createElement('template'); tp.innerHTML = '<div>' + n.html + '</div>'; this.dropRefs(tp.content.firstChild, meta.id); n.html = tp.content.firstChild.innerHTML; }
     }
     n.updated = Date.now();   // a change sync can see: dirty = updated differs from the shadow
-    if (meta.local) await this.removeLocal(meta);
+    if (meta.local) await this.dropBytes(n.id, meta);
     if (app) app.setState({ notes: liveNotes().slice() }, () => app.persist && app.persist());
     if ((n.id === CLIP_ID) && Sync.on()) {
       Sync.deleteAttachment(meta).catch((e) => UI.toast('Relay delete failed: ' + e.message, true));
@@ -2127,6 +2159,8 @@ const UI = {
       '#__x-panel .att .ai[data-relay="1"]{color:var(--accent-ink,#cba6f7);}',
       '#__x-panel .att .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text,#cdd6f4);}',
       '#__x-panel .att .sz{flex:none;font-size:11.5px;white-space:nowrap;color:var(--opt-mute,#82869e);font-variant-numeric:tabular-nums;}',
+      '#__x-panel .att[data-srch="1"]{flex-wrap:wrap;padding-bottom:7px;}',
+      '#__x-panel .att .srch{order:8;flex:1 1 calc(100% - 40px);margin:-6px 0 0 28px;font-size:11.5px;line-height:1.35;color:var(--opt-mute,#82869e);}',
       '#__x-panel .att button{flex:none;display:inline-grid;place-items:center;min-width:30px;height:30px;margin:0;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--icon,#7f849c);font:500 12px/1 var(--appfont,var(--sans,system-ui,sans-serif));cursor:pointer;}',
       '#__x-panel .att button:hover{background:var(--fill-2,rgba(205,214,244,.07));color:var(--text,#cdd6f4);}',
       '#__x-panel .att button[data-k="keep"]{border:1px solid var(--chip-line,rgba(205,214,244,.07));background:var(--chip-bg,rgba(205,214,244,.05));color:var(--text-2,#bac2de);font-weight:var(--chip-weight,400);}',
@@ -2744,6 +2778,7 @@ const UI = {
         catch (e) { st.textContent = 'failed: ' + e.message; }
         finally { field('aitest').disabled = false; refresh(); }
       };
+      this.transcriptSettings(card);
       field('bravetest').onclick = async () => {
         if (!(await savePk())) return;
         AI.setBraveKey(field('bravekey').value.trim());
@@ -2776,10 +2811,22 @@ const UI = {
           row.innerHTML = (img ? '<span class="th" aria-hidden="true"></span>'
               : '<span class="ai"' + (relayCopy ? ' data-relay="1"' : '') + ' title="' + (relayCopy ? 'A temporary copy from the clipboard relay' : 'Kept in this note') + '">' + (relayCopy ? XI.relay : XI.clip) + '</span>') +
             '<span class="nm"></span><span class="sz"></span>' +
+            (window.NoetTranscribe && active.id !== CLIP_ID && window.NoetTranscribe.isRecording(a) && !window.NoetTranscribe.hasTranscript(liveNotes(), a.id)
+              ? '<button type="button" data-k="tr" title="Save the words in this recording as a text file">Transcribe</button>' : '') +
             (relayCopy && (!img || active.id === CLIP_ID) ? '<button type="button" data-k="keep" title="Keep a permanent copy in the noet folder">keep</button>' : '') +
             '<button type="button" data-k="x" title="Remove" aria-label="Remove ' + escHtml(a.name) + '">' + XI.x + '</button>';
           row.querySelector('.nm').textContent = a.name;
           row.querySelector('.sz').textContent = $fmt.size(a.size);
+          // PDF, Word and text files: whether search can see inside this one
+          const found = window.NoetAttSearch ? window.NoetAttSearch.status(a) : '';
+          if (found) {
+            const line = document.createElement('span');
+            line.className = 'srch';
+            Object.assign(line.dataset, { id: a.id, name: a.name, type: a.type || '', size: a.size || 0 });
+            line.textContent = found;
+            row.dataset.srch = '1';
+            row.appendChild(line);
+          }
           if (img) {
             const th = row.querySelector('.th');
             const paint = () => { const u = Attach.thumbUrl(a); if (u) { th.style.backgroundImage = 'url("' + u + '")'; th.dataset.on = '1'; return true; } return false; };
@@ -2801,6 +2848,7 @@ const UI = {
             const k = kb && kb.dataset.k;
             if (k === 'x') { Attach.remove(a); setTimeout(() => this.panel('atts'), 50); }
             else if (k === 'keep') { Attach.keep(a); }
+            else if (k === 'tr') { this.transcribe(active, a, kb); }
             else Attach.open(a);
           });
           row.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === row) { e.preventDefault(); Attach.open(a); } });
@@ -2810,6 +2858,71 @@ const UI = {
       card.insertAdjacentHTML('beforeend', '<div class="row"><button class="b p" id="__x-aadd">Attach files…</button></div>');
       card.querySelector('#__x-aadd').onclick = () => { this.closePanel(); Attach.pickFiles(); };
     }
+  },
+  async transcribe(note, att, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = 'Transcribing…';
+    await AI.ready();
+    const T = window.NoetTranscribe, r = await T.run([{ note, att }]);
+    saidAbout({ said: T.summary(r), setup: r.failed.some((f) => f.kind === 'setup') }, T.summary(r) || 'This recording already has its transcript.', r.failed.length > 0);
+    if (button.isConnected) this.panel('atts');
+  },
+  /* AI settings ▸ Transcripts */
+  transcriptSettings(card) {
+    const T = window.NoetTranscribe;
+    if (!T) return;
+    card.insertAdjacentHTML('beforeend', '<div class="grp" id="__x-tr"><label>Transcripts</label>' +
+      '<label class="chk"><input type="checkbox" id="__x-trauto"> Transcribe recordings during cleanup</label>' +
+      '<div class="hint" id="__x-trwith"></div>' +
+      '<div id="__x-trsetup"><label for="__x-trurl">Transcription API URL <span class="lnote">(OpenAI-compatible; optional)</span></label><input type="text" id="__x-trurl" placeholder="https://…/v1" spellcheck="false">' +
+      '<label for="__x-trmodel">Model</label><input type="text" id="__x-trmodel" spellcheck="false">' +
+      '<label for="__x-trkey">API key</label><input type="password" id="__x-trkey" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="row"><button class="b" id="__x-trall"></button><button class="b" id="__x-trstop" style="display:none">Stop</button></div><div class="st" id="__x-trstat" aria-live="polite"></div></div>');
+    const field = (id) => card.querySelector('#__x-tr' + id);
+    const s = T.settings, url = field('url'), model = field('model'), key = field('key'), all = field('all'), stop = field('stop'), st = field('stat');
+    field('auto').checked = s.auto();
+    field('auto').onchange = () => s.setAuto(field('auto').checked);
+    url.value = s.url(); model.value = s.model(); key.value = isDesktop() ? '' : s.key(T.endpointUrl(s.url()) || T.OPENAI);
+    const show = async () => {
+      await AI.ready();
+      const to = await T.engine(), n = T.missing(liveNotes()).length;
+      if (!field('with') || !card.isConnected) return;
+      field('setup').style.display = to.kind === 'work' ? 'none' : '';
+      field('with').textContent = to.kind === 'work' ? 'Transcripts aren’t available in this copy.'
+        : to.kind === 'device' ? 'Made on this device by Apple’s speech recognition; nothing is sent. An address below is used instead.'
+          : to.kind === 'endpoint' ? 'Recordings are sent to ' + T.hostOf(to.url) + ' (model ' + to.model + ').' + (isDesktop() && /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(T.hostOf(to.url)) ? '' : ' You are asked the first time.')
+            : to.kind === 'badurl' ? 'The address must start with https:// (http:// only for this computer).'
+              : 'Set the address of a transcription service to make transcripts.';
+      model.placeholder = to.kind === 'endpoint' ? to.model : T.MODEL;
+      all.textContent = 'Transcribe all recordings (' + n + ')' + (to.kind === 'endpoint' ? ' with ' + T.hostOf(to.url) : '');
+      all.disabled = !n || !!this._trRun || (to.kind !== 'device' && to.kind !== 'endpoint');
+      stop.style.display = this._trRun ? '' : 'none';
+    };
+    const saveKey = () => {
+      const v = key.value.trim(), at = T.endpointUrl(url.value) || T.OPENAI;
+      if (!isDesktop()) { s.setKey(v, at); return show(); }
+      if (!v) return show();
+      return AI.invoke('ai_key_set', { key: v, url: at, slot: 'transcribe' })
+        .then(() => { key.value = ''; key.placeholder = 'Saved in the system keychain'; })
+        .catch((e) => { st.textContent = 'The key was not saved to the keychain: ' + e; }).then(show);
+    };
+    url.onchange = () => { s.setUrl(url.value.trim()); show(); };
+    model.onchange = () => { s.setModel(model.value.trim()); show(); };
+    key.onchange = saveKey;
+    stop.onclick = () => { if (this._trRun) { this._trRun.stop = true; st.textContent = 'Stopping after this recording…'; } };
+    all.onclick = async () => {
+      if (this._trRun) return;
+      const mine = this._trRun = { stop: false };
+      st.textContent = 'Starting…';
+      await show();
+      try {
+        const r = await T.run(T.missing(liveNotes()), { stage: (m) => { st.textContent = m; }, stopped: () => mine.stop });
+        st.textContent = T.summary(r) || 'Every recording has a transcript.';
+        if (!card.isConnected) UI.toast(st.textContent, r.failed.length > 0, 8000);
+      } finally { this._trRun = null; show(); }
+    };
+    show();
   },
   toast(msg, isErr, ms) {
     const wrap = this.els.toasts;
@@ -3639,7 +3752,7 @@ function md2htmlShim(md, opts) {
         let host = ''; try { if (url.startsWith('http')) host = new URL(url).hostname; } catch (e) {}
         return (host ? FAV(host, 15) : '') + '<a href="' + url + '">' + txt + '</a>';
       });
-  const closeList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+  const closeList = () => { if (list) { out.push(list === 'check' ? '</ul>' : '</' + list + '>'); list = null; } };
   const closeTable = () => { if (inTable) { out.push('</tbody></table>'); inTable = false; } };
   for (const raw of lines) {
     const l = raw.trimEnd();
@@ -3662,6 +3775,10 @@ function md2htmlShim(md, opts) {
       const tag = inTable === 'head' ? 'th' : 'td';
       out.push('<tr>' + cells.map((c) => '<' + tag + '>' + inl(c.trim()) + '</' + tag + '>').join('') + '</tr>');
       if (inTable === 'head') { out.push('</thead><tbody>'); inTable = true; }
+    } else if (m = /^\s*[-*]\s+\[([ xX])\](?:\s+(.*))?$/.exec(l)) {
+      closeTable();
+      if (list !== 'check') { closeList(); out.push('<ul data-checklist="1">'); list = 'check'; }
+      out.push('<li data-check="' + (m[1] === ' ' ? '0' : '1') + '">' + (inl(m[2] || '') || '<br>') + '</li>');
     } else if (m = /^[-*]\s+(.*)$/.exec(l)) {
       closeTable();
       if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
@@ -4001,22 +4118,36 @@ const AI = {
   busy: null,
   async cleanupCurrent() {
     const app = window.__noetApp;
-    const n = Attach.activeNote();
+    let n = Attach.activeNote();
     if (!n) { UI.toast('Open a note first.', true); return; }
     if (this.busy) return;
-    const api = this.engine() === 'api';
-    if (api && this.route() === 'proxy' && !this.key()) { UI.panel('ai'); return; }
-    if (api && this.route() === 'proxy' && !this.proxyKey()) { UI.toast('No AI proxy key set — add it in Settings ▸ AI cleanup', true, 6000); UI.panel('ai'); return; }
     this.busy = true;
     /* the running notice stays up until the run ends: later stages rewrite its text, and it is
        removed in finally, just after the outcome toast (applied / failed) is shown */
     const running = UI.toast('Cleaning "' + (n.title || 'Untitled') + '"…', false, 0);
     const stage = (m) => { running.textContent = m; };
+    let heard = { said: '', setup: false, recordings: false };
     try {
+      /* transcripts first, each saved as it is made: a failed cleanup keeps them */
+      heard = await transcribeForCleanup(n.id, stage);
+      stage('Cleaning "' + (n.title || 'Untitled') + '"…');
       if (app.flushEditor) app.flushEditor();
+      n = app.state.notes.find((x) => x.id === n.id) || n;
+      if (heard.recordings && !this.html2text(n.html || '').trim()) {
+        saidAbout(heard, heard.said || 'This note already has its transcript.');
+        return;
+      }
+      await this.ready();
+      const api = this.engine() === 'api';
+      if (api && this.route() === 'proxy' && (!this.key() || !this.proxyKey())) {
+        if (heard.said) saidAbout(heard, heard.said);
+        if (this.key()) UI.toast('No AI proxy key set — add it in Settings ▸ AI cleanup', true, 6000);
+        UI.panel('ai');
+        return;
+      }
       const before = (app.state.notes.find((x) => x.id === n.id) || n).html || '';
       const sent = this.html2text(before);
-      const atts = (n.attachments || []).map((a) => a.id + ' = ' + a.name + ' (' + a.type + (Attach.inBody(n, a) ? ', shown inline' : '') + ')').join(', ');
+      const atts = (n.attachments || []).filter((a) => !(window.NoetTranscribe && window.NoetTranscribe.isTranscript(a))).map((a) => a.id + ' = ' + a.name + ' (' + a.type + (Attach.inBody(n, a) ? ', shown inline' : '') + ')').join(', ');
       const attLine = 'ATTACHED FILES ON THIS NOTE (emit inline image refs as ![alt](attachment://ID) using these ids): ' + (atts || 'none') + '\n\n';
       const md1 = await this.cleanNoteText(sent, attLine);
       if (!md1 || md1.trim().length < 40) throw new Error('model returned nothing usable');
@@ -4078,7 +4209,7 @@ const AI = {
       if (check.unknown.length) throw new Error('the reply refers to files this note does not have (' + check.unknown.slice(0, 3).join(', ') + '). Nothing was changed.');
       const images = new Set(Array.from(sent.matchAll(/!\[[^\]]*\]\((https?:[^)\s]+)\)/g), (m) => m[1]));
       const newHtml = this.md2html(finalMd, { images });
-      const replace = () => this.apply(n, newHtml, icon, fetched, before);
+      const replace = () => this.apply(n, newHtml, icon, fetched, before, heard);
       if (!check.missing.length) await replace();
       else {
         /* something is gone: the note stays as it is unless the owner says otherwise */
@@ -4091,12 +4222,13 @@ const AI = {
         anyway.style.cssText = 'display:block;margin-top:8px;padding:6px 10px;border:1px solid currentColor;border-radius:8px;background:none;color:inherit;font:inherit;cursor:pointer;';
         anyway.onclick = () => { warn.remove(); replace(); };
         warn.appendChild(anyway);
+        if (heard.said) saidAbout(heard, heard.said);
       }
     } catch (e) {
-      UI.toast('AI cleanup failed: ' + e.message, true, 8000);
+      saidAbout(heard, 'AI cleanup failed: ' + e.message + (heard.said ? (/[.!?]$/.test(e.message) ? ' ' : '. ') + heard.said : ''), true);
     } finally { running.remove(); this.busy = null; }
   },
-  async apply(n, newHtml, icon, fetched, before) {
+  async apply(n, newHtml, icon, fetched, before, heard) {
     const app = window.__noetApp;
     /* a slow model leaves time to keep typing: never replace a note that changed meanwhile */
     const current = () => {
@@ -4139,7 +4271,9 @@ const AI = {
       .map((x) => x.id === n.id ? cleaned : x)
       .concat([orig]);
     app.setState({ notes }, () => { app.persist(); if (app.loadEditor) app.loadEditor(true); else Attach.hydrateInline(); });
-    UI.toast('Cleaned — original archived ("' + orig.title + '").');
+    const done = 'Cleaned — original archived ("' + orig.title + '").';
+    if (heard && heard.said) saidAbout(heard, done + ' ' + heard.said);
+    else UI.toast(done);
   }
 };
 
@@ -4400,6 +4534,125 @@ const Status = {
   }
 };
 
+/* search inside files: what noet-attsearch.js needs of the app. It only reads. */
+function startFileSearch() {
+  const S = window.NoetAttSearch;
+  if (!S) return;
+  const phone = isPhone;
+  S.start({
+    ready: () => { const app = window.__noetApp; return !!(app && app.booted && app.state); },
+    notes: () => window.__noetApp.state.notes,
+    activeId: () => window.__noetApp.state.activeId,
+    phone,
+    // iPhone: only what the mirror has downloaded (the indexer never starts a download there).
+    // No note id is passed on, so the Clipboard's relay copies are never fetched for this.
+    bytes: (meta) => { const M = mirror(); return M && !M.urlFor(meta) ? null : bytesFor(meta, {}); },
+    changed: () => {
+      const app = window.__noetApp;
+      if (app && app.state && app.state.query) app.setState({});
+      document.querySelectorAll('#__x-panel .att .srch').forEach((el) => { el.textContent = S.status({ id: el.dataset.id, name: el.dataset.name, type: el.dataset.type, size: Number(el.dataset.size) }); });
+    },
+    say: (text) => {
+      try { if (localStorage.getItem('noet.attsearch.said') === text) return; localStorage.setItem('noet.attsearch.said', text); } catch (e) {}
+      UI.toast(text, false, 8000);
+    }
+  });
+}
+
+/* ---- transcripts: what noet-transcribe.js needs of the app ---- */
+const isPhone = () => !!mirror() || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+const speechPlugin = () => { const C = window.Capacitor; return (C && C.Plugins && C.Plugins.NoetSpeech) || null; };
+const tauri = (cmd, args, options) => window.__TAURI_INTERNALS__.invoke(cmd, args, options);
+let deviceSpeech = null;
+function startTranscripts() {
+  const T = window.NoetTranscribe;
+  if (!T) return;
+  T.start({
+    notes: () => liveNotes() || [],
+    desktop: isDesktop,
+    phone: isPhone,
+    workCopy: () => !AI.directAllowed(),
+    cleanup: () => ({ engine: AI.engine(), url: AI.url(), key: AI.key() }),
+    confirm: (text) => window.confirm(text),
+    bytes: (att, note) => bytesFor(att, note),
+    save: (noteId, file, id) => Attach.saveToNote(noteId, file, id),
+    /* Apple's engine, on the Mac app and the iPhone */
+    async deviceAvailable() {
+      if (deviceSpeech === null) {
+        try {
+          if (isDesktop()) deviceSpeech = !!(await tauri('speech_status'));
+          else deviceSpeech = !!(mirror() && speechPlugin() && (await speechPlugin().status()).available);
+        } catch (e) { console.warn('noet: on-device speech unavailable', e); return false; }
+      }
+      return deviceSpeech;
+    },
+    async deviceTranscribe(att, note) {
+      const M = mirror();
+      if (M) { const path = M.pathFor(att); return path ? speechPlugin().transcribe({ path }) : null; }
+      const file = await bytesFor(att, note);
+      if (!file) return null;
+      const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(att.name) || [])[1] || (/quicktime/.test(att.type) ? 'mov' : /^video/.test(att.type) ? 'mp4' : 'm4a');
+      return tauri('speech_run', new Uint8Array(await file.arrayBuffer()), { headers: { ext } });
+    },
+    async post(url, model, part, key) {
+      if (isDesktop()) {
+        const headers = { url, model, name: part.name, type: part.blob.type || 'application/octet-stream' };
+        for (const k of Object.keys(headers)) headers[k] = encodeURIComponent(headers[k]);
+        return tauri('ai_transcribe', new Uint8Array(await part.blob.arrayBuffer()), { headers });
+      }
+      const form = new FormData();
+      form.append('model', model);
+      form.append('file', part.blob, part.name);
+      const res = await fetch(url, { method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(window.NoetAiEndpoint.isLocal(url) ? 1800000 : 600000), headers: key ? { Authorization: 'Bearer ' + key } : {}, body: form });
+      return { status: res.status, body: await res.text() };
+    },
+    /* seconds, or 0 when the engine cannot say without decoding */
+    duration: (file, att) => new Promise((resolve) => {
+      const el = document.createElement(/^video/.test(att.type) || /\.(mp4|m4v|mov|webm)$/i.test(att.name) ? 'video' : 'audio');
+      const url = URL.createObjectURL(new Blob([file], { type: /^(audio|video)\//.test(att.type) ? att.type : 'audio/mp4' }));
+      const done = (v) => { clearTimeout(timer); el.removeAttribute('src'); URL.revokeObjectURL(url); resolve(v); };
+      const timer = setTimeout(() => done(0), 10000);
+      el.preload = 'metadata';
+      el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? el.duration : 0);
+      el.onerror = () => done(0);
+      el.src = url;
+    }),
+    /* mono samples at `rate` */
+    async decode(buffer, rate) {
+      const audio = await new OfflineAudioContext(1, 1, rate).decodeAudioData(buffer.slice(0));
+      const mono = audio.getChannelData(0).slice();
+      for (let c = 1; c < audio.numberOfChannels; c++) { const d = audio.getChannelData(c); for (let i = 0; i < mono.length; i++) mono[i] += d[i]; }
+      if (audio.numberOfChannels > 1) for (let i = 0; i < mono.length; i++) mono[i] /= audio.numberOfChannels;
+      return mono;
+    }
+  });
+}
+
+/* a notice about transcripts, with "Set up" when nothing can transcribe */
+function saidAbout(heard, text, isErr) {
+  const t = UI.toast(text, !!isErr, heard.said ? 12000 : 8000);
+  if (!heard.setup) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = 'Set up';
+  b.style.cssText = 'display:block;margin-top:8px;padding:6px 10px;border:1px solid currentColor;border-radius:8px;background:none;color:inherit;font:inherit;cursor:pointer;';
+  b.onclick = () => { t.remove(); UI.panel('ai'); };
+  t.appendChild(b);
+}
+
+async function transcribeForCleanup(noteId, stage) {
+  const none = { said: '', setup: false, recordings: false };
+  const T = window.NoetTranscribe;
+  if (!T || !T.settings.auto() || noteId === CLIP_ID) return none;
+  const note = (liveNotes() || []).find((x) => x.id === noteId);
+  const recordings = ((note && note.attachments) || []).filter(T.isRecording);
+  if (!recordings.length) return none;
+  await AI.ready();
+  /* this note's recordings, saved to this note (one that has a transcript is skipped) */
+  const r = await T.run(recordings.map((att) => ({ note, att })), { stage });
+  return { said: T.summary(r), setup: r.failed.some((f) => f.kind === 'setup'), recordings: true };
+}
+
 window.__noetExtras = {
   scrubPreview,
   FS, Backups, Sync, Attach, Viewer, UI, Cloud, AI, SyncStatus,
@@ -4449,5 +4702,7 @@ window.__noetExtras = {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
+startFileSearch();
+startTranscripts();
 
 })();

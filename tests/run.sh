@@ -4,7 +4,7 @@
 # noet.test_netem_proxy; override with NOET_TEST_PORT / NOET_PROXY_PORT).
 # Never touches server.
 #
-#   tests/run.sh                                   # all suites (service + config + engine + store + aiproxy + tools + theme + host)
+#   tests/run.sh                                   # all suites (service + config + engine + store + aiproxy + tools + theme + host + attsearch + transcripts + report)
 #   tests/run.sh tests/service/att-range.test.mjs  # one suite
 #
 # Files run one at a time (they share the port). The summary line
@@ -13,7 +13,7 @@
 # interrupt or timeout, so an aborted run never leaves a listener on the port.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ "$#" -gt 0 ]; then files=("$@"); else files=(tests/service/*.test.mjs tests/config/*.test.mjs tests/engine/*.test.mjs tests/store/*.test.mjs tests/aiproxy/*.test.mjs tests/tools/*.test.mjs tests/theme/*.test.mjs)
+if [ "$#" -gt 0 ]; then files=("$@"); else files=(tests/service/*.test.mjs tests/config/*.test.mjs tests/engine/*.test.mjs tests/store/*.test.mjs tests/aiproxy/*.test.mjs tests/tools/*.test.mjs tests/theme/*.test.mjs tests/attsearch/*.test.mjs tests/transcripts/*.test.mjs tests/report/*.test.mjs)
 fi
 
 kill_tree() {   # depth-first: children before parent

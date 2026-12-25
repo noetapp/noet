@@ -28,6 +28,7 @@ const NOTES = [
 
 async function shot(browser, name, viewport, flavor) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1.5, serviceWorkers: 'block' });
+  await context.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   const page = await context.newPage();
   await page.goto(BASE + '/Notes.dc.html');
   await page.waitForFunction(() => window.__noetApp && window.__noetApp.booted);

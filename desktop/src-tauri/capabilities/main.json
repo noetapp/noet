@@ -27,6 +27,9 @@
     "allow-ai-http",
     "allow-ai-key-status",
     "allow-ai-key-set",
+    "allow-ai-transcribe",
+    "allow-speech-status",
+    "allow-speech-run",
     "dialog:allow-message"
   ]
 }

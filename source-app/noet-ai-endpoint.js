@@ -283,6 +283,7 @@ function html2text(html) {
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (m, body) => '\n' +
     body.replace(/<br\s*\/?>|<\/(div|p|li)>/gi, '\n').replace(/<[^>]+>/g, '').split('\n').filter((l) => l.trim()).map((l) => '> ' + l.trim()).join('\n') + '\n');
   t = t.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (m, body) => { let n = 0; return '\n' + body.replace(/<li\b[^>]*>/gi, () => (++n) + '. ') + '\n'; })
+    .replace(/<li\b[^>]*\bdata-check="([01])"[^>]*>(\s*<br\s*\/?>)?/gi, (m, done) => (done === '1' ? '- [x] ' : '- [ ] '))
     .replace(/<li\b[^>]*>/gi, '- ')
     .replace(/<h([1-6])\b[^>]*>/gi, (m, n) => '\x02' + '#'.repeat(Number(n)) + ' ')
     .replace(/<(div|p|ul)\b[^>]*>/gi, '\x02')

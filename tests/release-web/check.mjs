@@ -128,6 +128,7 @@ async function open(browser, opts = {}, profile) {
   const settings = { viewport: { width: 1280, height: 850 }, acceptDownloads: true, ...opts };
   /* a profile on disk: WebKit's throwaway contexts cannot store attachment bytes */
   const context = profile ? await browser.launchPersistentContext(profile, settings) : await browser.newContext(settings);
+  await context.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   const page = await context.newPage();
   const errors = [], foreign = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -272,6 +273,7 @@ async function cloudCopy(engine, browser) {
     let context;
     try {
       context = await browser.newContext({ viewport: { width: 1280, height: 850 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
       const cfg = 'window.__NOET_SYNC_CONFIG = ' + JSON.stringify({ supabaseUrl: 'http://127.0.0.1:9', supabaseAnonKey: 'test', serviceUrl: svc.url, testToken: TOK_A }) + ';';
       await context.route(/\/sync-config\.js/, (r) => r.fulfill({ contentType: 'text/javascript', body: cfg }));
       await context.addInitScript(() => localStorage.setItem('noet.cloud.on', '1'));   // sync switched on

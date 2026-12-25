@@ -14,7 +14,17 @@ noet-sync-engine.js v
 noet-auth.js v
 noet-openlink.js v
 noet-news.js v
+noet-report-config.js v
+noet-report.js v
+noet-about.js v
+# the report intake reporter (scripts/vendor-report.sh), loaded by noet-report.js only when this build has report settings
+noet-report-kit.min.js
 noet-zip.js v
+noet-attsearch.js v
+noet-transcribe.js v
+# pdf.js (legacy build), loaded by noet-attsearch.js only when a PDF needs reading
+pdf.min.js
+pdf.worker.min.js
 noet-mirror.js v
 noet-ai-crypt.js v
 noet-ai-endpoint.js v
@@ -23,6 +33,8 @@ noet-restore.js v
 noet-devsync-engine.js v
 noet-qr-make.js v
 noet-qr-read.js
+noet-checklist.js v
+noet-trash.js v
 noet-devsync.js v
 noet-extras.js v
 noet-compact.js v

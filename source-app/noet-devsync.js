@@ -10,7 +10,8 @@
      all three differ                  -> note text: ours is kept as a conflict copy; else ours wins
    Each step is safe to repeat, so a crash between the two stores loses nothing.
 
-   Deleted notes stay in devsync's state (their fields survive the delete): that is the Trash. */
+   Deleted notes stay in devsync's state (their fields survive the delete): that is the synced half of
+   the Trash (noet-trash.js). */
 'use strict';
 (() => {
 if (window.__noetDevsync) return;
@@ -137,6 +138,8 @@ function merge(state, p, shadow, label) {
         /* an attachment follows its note: with the note gone here, it is neither deleted nor added */
         const parent = a ? a.note : rec ? viewOf(coll, rec).note : '';
         if (!parentOk.has(parent)) { delete S[id]; continue; }
+        /* its owner dropped it but another note here lists it: no delete until the last one has */
+        if (!a && alive && s && s.note === hash(e.note) && listers.has(id)) continue;
       }
       if (a && !rec) {
         ops.push({ type: 'create', coll, id, fields: a }); S[id] = shadowOf(a);
@@ -170,7 +173,8 @@ function merge(state, p, shadow, label) {
         if (s && Object.keys(mine).every((f) => mine[f] === s[f])) { gone.add(id); touched.add(coll === 'atts' ? a.note : id); changed = true; delete S[id]; }
         else { ops.push({ type: 'restore', coll, id }, { type: 'edit', coll, id, fields: a }); S[id] = mine; }
       } else if (alive) {
-        if (s) { ops.push({ type: 'delete', coll, id }); delete S[id]; if (coll === 'notes') noteDeletes++; }
+        /* absent here, but its note changed since the two last agreed: that move is news, not a delete */
+        if (s && !(coll === 'atts' && s.note !== hash(e.note))) { ops.push({ type: 'delete', coll, id }); delete S[id]; if (coll === 'notes') noteDeletes++; }
         else {
           const obj = { id };
           for (const [f, v] of Object.entries(e)) setField(obj, f, v);
@@ -185,16 +189,46 @@ function merge(state, p, shadow, label) {
   const clip = state.notes.filter((n) => n.id === CLIP_ID);
   const folders = pass('folders', state.folders || []);
   const notes = pass('notes', state.notes.filter((n) => n.id !== CLIP_ID));
-  const flat = [];
-  for (const n of notes) for (const m of n.attachments || []) flat.push(Object.assign({}, m, { note: n.id }));
-  const atts = pass('atts', flat, new Set(notes.map((n) => n.id)));
-  const byNote = new Map();
-  for (const m of atts) {
-    const meta = Object.assign({}, m); delete meta.note;
-    (byNote.get(m.note) || byNote.set(m.note, []).get(m.note)).push(meta);
+  /* Several notes can list one attachment (a cleanup archives a copy of the note), but a record has one
+     owner, and only the owner's entry is synced; the others stay on this device as they are.
+     A record's note is NEVER moved to another lister: an older app that receives the move together with
+     the old note's deletion deletes the file everywhere. So the owner is the note the record names, or
+     nothing (the record is then left as it is, and deleted once no note here lists the file, or waits in
+     the Trash with its deleted note). A new record takes the first unarchived lister, else the first. */
+  const listers = new Map(), owner = new Map(), flat = [];
+  for (const n of notes) {
+    for (const m of n.attachments || []) {
+      const id = String(m.id), list = listers.get(id) || listers.set(id, []).get(id);
+      if (!list.length || list[list.length - 1].n !== n) list.push({ n, m });
+    }
   }
+  for (const [id, list] of listers) {
+    const rec = recOf(p, 'atts', id);
+    let o;
+    if (!rec) o = list.find((x) => !x.n.archived) || list[0];
+    else {
+      const named = viewOf('atts', rec).note, seen = shadow.atts && has(shadow.atts, id) ? shadow.atts[id] : undefined;
+      /* a move made elsewhere and not applied here yet starts from the note we last agreed on */
+      o = list.find((x) => x.n.id === named) || (seen && seen.note !== hash(named) ? list.find((x) => hash(x.n.id) === seen.note) : undefined);
+    }
+    if (!o) continue;
+    owner.set(id, o.n.id);
+    flat.push(Object.assign({}, o.m, { note: o.n.id }));
+  }
+  const atts = pass('atts', flat, new Set(notes.map((n) => n.id)));
+  const synced = new Map(atts.map((m) => [String(m.id), m]));
+  const entry = (m) => { const meta = Object.assign({}, m); delete meta.note; return meta; };
   const outNotes = notes.map((n) => {
-    const list = byNote.get(n.id) || [], old = n.attachments || [];
+    const old = n.attachments || [], list = [], seen = new Set();
+    for (const m of old) {
+      const id = String(m.id);
+      if (seen.has(id)) continue;   // never the same attachment twice on one note
+      seen.add(id);
+      const s = synced.get(id);
+      if (s && s.note === n.id) list.push(entry(s));
+      else if (owner.get(id) !== n.id) list.push(m);
+    }
+    for (const s of atts) if (s.note === n.id && !seen.has(String(s.id))) list.push(entry(s));
     if (JSON.stringify(list) === JSON.stringify(old)) return n;
     changed = true; touched.add(n.id);
     return Object.assign({}, n, { attachments: list });
@@ -498,6 +532,8 @@ async function join(code, name, { confirmHost } = {}) {
   await save({ key: ds.b64urlEncode(pay.key), relayUrl: pay.relayUrl, gate, gateBase: gate ? baseOf(pay.relayUrl) : undefined, own: !isDefault(pay.relayUrl), name: name || (old && old.name) || deviceGuess() });
 }
 async function turnOff() {
+  /* the synced Trash goes with devsync's state: keep a copy here first */
+  await window.NoetTrash.keep((await syncTrash()).notes);
   stop();
   writeCfg(null);
   await txLock(wipe);
@@ -517,29 +553,67 @@ async function code() {
 }
 
 /* ---------- Trash ---------- */
-async function trash() {
+/* the synced half of the Trash (noet-trash.js lists it with this device's own copies): the deleted
+   notes devsync still holds the fields of, and the ones emptied by Delete forever */
+async function syncTrash({ settle = true } = {}) {
+  if (settle && engine) await reconcile();   // a delete made here is in devsync before its state is read
+  const out = { notes: [], emptied: new Map() };
   const p = await store.load();
-  if (!p) return [];
+  if (!p) return out;
   p.state = ds.reviveState(p.state);
-  return Object.entries(p.state.colls.notes || {})
-    .filter(([, rec]) => !ds.isVisible(rec))
-    .map(([id, rec]) => Object.assign({ id }, viewOf('notes', rec)))
-    .filter((n) => n.title || n.html)
-    .sort((a, b) => b.updated - a.updated);
+  const files = new Map();
+  for (const [id, rec] of Object.entries(p.state.colls.atts || {})) {
+    if (!ds.isVisible(rec)) continue;
+    const { note, ...meta } = viewOf('atts', rec);
+    (files.get(note) || files.set(note, []).get(note)).push(Object.assign({ id, local: true }, meta));
+  }
+  for (const [id, rec] of Object.entries(p.state.colls.notes || {})) {
+    if (ds.isVisible(rec)) continue;
+    const v = viewOf('notes', rec);
+    if (!v.title && !v.html) { if (engine) out.emptied.set(id, v.updated); continue; }
+    const n = { id };
+    for (const [f, x] of Object.entries(v)) setField(n, f, x);
+    n.attachments = files.get(id) || [];
+    out.notes.push(n);
+  }
+  return out;
 }
-async function trashWrite(ops) {
-  await txLock(async () => {
-    const p = await store.load();
-    p.state = ds.reviveState(p.state);
-    ds.applyLocalWrite(p, SCHEMA, ops, Date.now());
-    await store.commit(p);
-  });
+/* the note a synced attachment record belongs to. devsync's state can be ahead of the app (a note
+   restored elsewhere and not applied here yet), so a reader of bytes asks this, not only the app */
+async function ownerOf(attId) {
+  const p = await store.load();
+  if (!p) return null;
+  p.state = ds.reviveState(p.state);
+  const rec = recOf(p, 'atts', attId);
+  return rec && ds.isVisible(rec) ? viewOf('atts', rec).note : null;
+}
+/* local edits made to devsync's state have been written: tell the engine */
+async function settle() {
   await reconcile();
   if (engine) engine.notifyLocalWrite();
 }
-const restore = (id) => trashWrite([{ type: 'restore', coll: 'notes', id }]);
 /* blank the text first: a delete alone keeps the fields */
-const deleteForever = (id) => trashWrite([{ type: 'edit', coll: 'notes', id, fields: { title: '', html: '' } }, { type: 'delete', coll: 'notes', id }]);
+async function forget(ids) {
+  if (engine) await reconcile();
+  await txLock(async () => {
+    const p = await store.load();
+    if (!p) return;
+    p.state = ds.reviveState(p.state);
+    const app = window.__noetApp, here = new Set(((app && app.state.notes) || []).map((n) => n.id));
+    const ops = [];
+    for (const id of ids) {
+      if (here.has(id) || !recOf(p, 'notes', id)) continue;
+      ops.push({ type: 'edit', coll: 'notes', id, fields: { title: '', html: '' } }, { type: 'delete', coll: 'notes', id });
+    }
+    if (!ops.length) return;
+    ds.applyLocalWrite(p, SCHEMA, ops, Date.now());
+    await store.commit(p);
+  });
+  await settle();
+}
+const trash = async () => (await window.NoetTrash.list()).map((i) => Object.assign({}, i.note, { id: i.id }));
+const restore = (id) => window.NoetTrash.restore(id);
+const deleteForever = (id) => window.NoetTrash.forever([id]);
 
 /* ---------- status ---------- */
 async function status() {
@@ -618,6 +692,7 @@ function open(name) {
     view.el.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') close(); });
     document.body.append(view.el);
   }
+  view.el.setAttribute('aria-label', name === 'trash' ? 'Trash' : 'Device sync');
   go(name || (readCfg() ? 'status' : 'intro'));
 }
 function go(name, data) { stopScan(); view.name = name; view.data = data || {}; render(); }
@@ -661,7 +736,7 @@ async function render() {
   const para = (t) => add(h('p', {}, t));
 
   const why = unavailable();
-  if (why && !readCfg()) { title('Sync with my other devices'); para(why); add(btn('Close', close)); }
+  if (why && !readCfg() && name !== 'trash') { title('Sync with my other devices'); para(why); add(btn('Close', close)); }
   else if (name === 'intro') {
     title('Sync with my other devices');
     /* what the server keeps, and for how long, is ours to promise only for our own */
@@ -726,14 +801,16 @@ async function render() {
     add(btn('Done', () => go('status'), 'go', 'done'), err);
   } else if (name === 'trash') {
     title('Trash');
-    const list = await trash();
-    if (!list.length) para('Nothing here.');
-    for (const n of list) {
-      add(h('div', { class: 'row' }, h('span', {}, n.title || 'Untitled'),
-        btn('Restore', async () => { await restore(n.id); render(); }, '', 'restore'),
-        btn(d.sure === n.id ? 'Really delete' : 'Delete forever', async () => { if (d.sure !== n.id) return go('trash', { sure: n.id }); await deleteForever(n.id); go('trash'); }, '', 'forever')));
+    const list = await window.NoetTrash.list();
+    para(list.length ? 'Deleted notes stay here, with their files, until you delete them forever.' : 'Nothing here.');
+    for (const { id, note } of list) {
+      const files = (note.attachments || []).length;
+      add(h('div', { class: 'row' }, h('span', {}, (note.title || 'Untitled') + (files ? ' · ' + files + (files === 1 ? ' file' : ' files') : '')),
+        btn('Restore', async () => { await window.NoetTrash.restore(id); render(); }, '', 'restore'),
+        btn(d.sure === id ? 'Really delete' : 'Delete forever', async () => { if (d.sure !== id) return go('trash', { sure: id }); await window.NoetTrash.forever([id]); go('trash'); }, '', 'forever')));
     }
-    add(btn('Back', () => go('status')), err);
+    if (list.length) add(btn(d.sure === '*' ? 'Really delete all' : 'Empty Trash', async () => { if (d.sure !== '*') return go('trash', { sure: '*' }); await window.NoetTrash.empty(); go('trash'); }, '', 'empty'));
+    add(readCfg() ? btn('Back', () => go('status')) : btn('Close', close, '', 'close'), err);
   } else {
     const s = await status();
     if (!s.on) return go('intro');
@@ -820,7 +897,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => { if (engine) engine.kick(); });
 
 window.__noetDevsync = {
-  open, close, unavailable, status, code, inspect, join, createLibrary, turnOff, changeKey, trash, restore, deleteForever,
+  open, close, unavailable, status, code, inspect, join, createLibrary, turnOff, changeKey, trash, restore, deleteForever, syncTrash, forget, settle, ownerOf,
   enabled: () => !!readCfg(),
   onPersist: () => schedule(),
   syncNow: async () => { await start(); await reconcile(); if (engine) await engine.kick(); await reconcile(); },

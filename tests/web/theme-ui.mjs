@@ -57,6 +57,7 @@ const check = (name, got, want) => {
 const browser = await chromium.launch();
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' });
+  await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   const page = await ctx.newPage();
   const noise = [];
   // the one tolerated line is this harness's own doing (serviceWorkers: 'block', so a cached

@@ -174,6 +174,9 @@ html:not(.tk-compact) .dk-rowmeta { display: none; }
    "line" = the title and the one-line preview above. The DOM keeps all three children either way
    (the row contract). The phone's list is noet-compact.css and ignores this. */
 html:not(.tk-compact) .dk-list[data-rows="title"] .dk-rowsnip { display: none; }
+/* a match found only inside a file is always named, in title-only rows too */
+html:not(.tk-compact) .dk-list[data-rows="title"] .dk-rowsnip[data-file="1"] { display: -webkit-box; }
+.dk-reading { padding: 6px 16px; font-size: 11.5px; color: var(--mute, #82869e); }
 html:not(.tk-compact) .dk-list[data-rows="title"] .dk-irow { padding: 9px 12px 10px; }
 html:not(.tk-compact) .dk-list[data-rows="title"] .dk-irow[data-on="1"]::before { top: 10px; bottom: 10px; }
 /* the off-screen guess follows the text size: padding + the title's line (+ 3px and the preview's) */
@@ -1288,7 +1291,7 @@ html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"][data-drag="1"] #ed
 
 /* AI cleanup (not in the mockups: its keys used to be reachable only from a note's More menu
    and the slash menu; Settings links to them too) */
-.dk-setai, .dk-setnews {
+.dk-setai, .dk-setnews, .dk-sethelp {
   margin-top: 26px; display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px 12px 12px; border-radius: 11px;
   border: 1px solid var(--opt-line, rgba(205,214,244,.11)); background: var(--opt-bg, rgba(205,214,244,.02));
 }
@@ -1296,13 +1299,13 @@ html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"][data-drag="1"] #ed
 .dk-setaititle, .dk-newsname { font-size: 13px; font-weight: 600; color: var(--text, #cdd6f4); }
 .dk-setaisub, .dk-newsline { font-size: 11.5px; line-height: 1.45; color: var(--opt-mute, #82869e); }
 /* What's New sits right under AI cleanup, the same card */
-.dk-setnews { margin-top: 12px; }
+.dk-setnews, .dk-sethelp { margin-top: 12px; }
 .dk-setaisub[data-tone="warn"] { color: var(--warn-ink, #fab387); }
 .dk-settile { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--set-tile, rgba(205,214,244,.05)); color: var(--text-2, #bac2de); }
-.dk-setlink, .dk-newslink { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--node-link, #cba6f7); }
-.dk-setlink .dk-ic, .dk-newslink .dk-ic { width: 13px; height: 13px; }
-.dk-setlink:hover > span, .dk-newslink:hover > span { text-decoration: underline; text-underline-offset: 2px; }
-.dk-setai .dk-setlink, .dk-setnews .dk-newslink { margin-top: 6px; }
+.dk-setlink, .dk-newslink, .dk-helplink { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--node-link, #cba6f7); }
+.dk-setlink .dk-ic, .dk-newslink .dk-ic, .dk-helplink .dk-ic { width: 13px; height: 13px; }
+.dk-setlink:hover > span, .dk-newslink:hover > span, .dk-helplink:hover > span { text-decoration: underline; text-underline-offset: 2px; }
+.dk-setai .dk-setlink, .dk-setnews .dk-newslink, .dk-sethelp .dk-helplink { margin-top: 6px; }
 
 /* where your notes live: the map (the node your notes are on is tinted) and the action cards */
 .dk-setlive { padding: 26px 32px 30px; background: var(--index-bg, #181825); border-top: 1px solid var(--line, rgba(205,214,244,.07)); }
@@ -1366,9 +1369,9 @@ html:not(.tk-compact) .dk-stage[data-clip="1"][data-tray="1"][data-drag="1"] #ed
   .dk-face, .dk-width { min-height: 64px; justify-content: center; }
   .dk-sizebtn { width: 44px; height: 44px; border-radius: 10px; }
   .dk-set .dk-range { height: 44px; }
-  .dk-setlink, .dk-newslink { min-height: 44px; margin-top: 2px; }
-  .dk-setai .dk-setlink, .dk-setnews .dk-newslink { margin-top: 0; }
-  .dk-setnews { margin-top: 12px; }
+  .dk-setlink, .dk-newslink, .dk-helplink { min-height: 44px; margin-top: 2px; }
+  .dk-setai .dk-setlink, .dk-setnews .dk-newslink, .dk-sethelp .dk-helplink { margin-top: 0; }
+  .dk-setnews, .dk-sethelp { margin-top: 12px; }
   .dk-setlive { padding: 22px 16px calc(env(safe-area-inset-bottom, 0px) + 28px); }
   .dk-map { grid-template-columns: minmax(0, 1fr); }
   .dk-mapdash { justify-self: center; height: 14px; margin: 0; border-top: 0; border-left: 1px dashed var(--map-dash, rgba(205,214,244,.3)); }

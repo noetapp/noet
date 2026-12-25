@@ -236,3 +236,25 @@ test('legacy migration: noet.cloud.pushed seeds shadows at rev 0; old 2-part fol
   assert.equal(m.folders.f2.sig, 'Sub|f1|1');
   assert.notEqual(m.folders.f3.sig, Engine.folderSig({ name: 'Renamed' }), 'a genuinely changed folder stays dirty');
 });
+
+test('restored from the Trash before its delete was sent: the delete is cancelled, nothing is lost', async () => {
+  const phone = device(svc, 'iPhone'), web = device(svc, 'web');
+  phone.add({ id: 's-restore', title: 'keep', html: 'first' });
+  await phone.sync();
+  phone.online = false;
+  const copy = Object.assign({}, phone.note('s-restore'));
+  phone.del('s-restore');
+  await assert.rejects(phone.sync(), /offline/);
+  assert.deepEqual((await phone.eng.meta()).outbox.map((o) => o.target), ['s-restore'], 'the delete is queued');
+  phone.add(Object.assign(copy, { updated: copy.updated + 1 }));   // restore
+  phone.online = true;
+  await phone.sync();
+  await phone.sync();
+  assert.equal(phone.note('s-restore').html, 'first', 'still here after two cycles');
+  assert.equal((await phone.eng.meta()).outbox.length, 0);
+  const s = await server(svc);
+  assert.equal(s.note('s-restore').deleted, 0, 'and live on the server');
+  assert.deepEqual(s.live.filter((n) => n.id.startsWith('s-restore')).length, 1, 'once, with no conflict copy');
+  await web.sync();
+  assert.equal(web.note('s-restore').html, 'first');
+});

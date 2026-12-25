@@ -11,6 +11,8 @@ work, shipped under their own licences.
 | `source-app/react-dom.production.min.js` | ReactDOM (includes Scheduler) | 18.3.1 | MIT | Facebook, Inc. and its affiliates |
 | `source-app/supabase-js.min.js` | supabase-js and its libraries | 2.115.0 | MIT | Supabase |
 | `source-app/supabase-js.min.js` | Phoenix JavaScript client (inside supabase-js) | | MIT | Chris McCord |
+| `source-app/pdf.min.js`, `source-app/pdf.worker.min.js` | pdf.js (`pdfjs-dist` legacy build, `.mjs` renamed to `.js`) | 6.5.438 | Apache-2.0 | Mozilla Foundation and pdf.js contributors |
+| inside pdf.js | core-js polyfills | 3.51.0 | MIT | Denis Pushkarev, CoreJS Company |
 | `source-app/jszip.min.js` | JSZip (used under its MIT option) | 3.10.1 | MIT | Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
 | `source-app/docx-preview.min.js` | docx-preview | 0.3.5 | Apache-2.0 | Volodymyr Baydalka |
 | `source-app/xlsx.full.min.js` | SheetJS Community Edition | 0.18.5 | Apache-2.0 | SheetJS LLC |
@@ -22,6 +24,7 @@ work, shipped under their own licences.
 | inside pptx-preview | uuid | 10 | MIT | Robert Kieffer and other contributors |
 | inside pptx-preview | tslib | 2 | 0BSD | Microsoft Corporation |
 | inside pptx-preview | JSZip (MIT option) | 3 | MIT | Stuart Knightley and others |
+| `source-app/noet-report-kit.min.js` | libsodium.js (`libsodium-wrappers`, `libsodium`; includes libsodium) | 0.8 | ISC | Frank Denis and contributors |
 | `source-app/noet-qr-make.js` | qrcode-generator | 1.4.4 | MIT | Kazuhiko Arase |
 | `source-app/noet-qr-read.js` | jsQR | 1.4.0 | Apache-2.0 | jsQR authors |
 | `source-app/noet-devsync-engine.js`, `docker/vendor/devsync/` | devsync (sync engine and relay) | see `vendor/devsync/VERSION` | Apache-2.0 | solar.io |

@@ -6,14 +6,28 @@
 |---|---|
 | One computer, the least fuss | The desktop app |
 | Notes in a browser, on a machine you own | Docker |
-| Several devices in step (when sync arrives) | Either, plus [your own server](self-host.md) or the shared relay |
+| Several devices in step | Either, plus [your own server](self-host.md) or the shared relay |
 
-Build and start commands are in the [README](../../README.md#install).
+Installers are on the [releases page](https://github.com/noetapp/noet/releases/latest). Build and start
+commands are in the [README](../../README.md#install).
 
 ## First run
 
 noet opens with a few sample notes and is ready to write in. There is no account. It offers once to set
 up a backup folder, where your computer or browser allows one.
+
+## Checklists
+
+Type `/checklist` and press Enter, or start a line with `[] ` or `- [ ] `. Enter adds the next item;
+Enter on an empty item ends the list. Click or tap a box to tick it, or press ⌘/Ctrl+Enter on the line.
+Markdown export and import use `- [ ]` and `- [x]`.
+
+## Trash
+
+A deleted note goes to **Trash**, in the sidebar, with its files. Restore it from there, delete it
+forever, or empty the Trash. Nothing leaves the Trash on its own. Without device sync the Trash is on
+this device only. With device sync it also lists notes deleted on your other devices, and Delete
+forever applies to them too. Backups and **Export all** do not include the Trash.
 
 ## Backups and restore
 

@@ -25,7 +25,7 @@ let pw;
 try { pw = require('playwright'); fs.accessSync(RELAY_PHP); }
 catch (e) { console.error('harness: ' + e.message); process.exit(2); }
 
-const EXPECTED_CHECKS = 23;   // hard-coded on purpose
+const EXPECTED_CHECKS = 30;   // hard-coded on purpose
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'noet-devsync-'));
 const SECRET = crypto.randomBytes(16).toString('hex');   // this run's own
 const expect = (cond, what) => { if (!cond) throw new Error(what); };
@@ -54,6 +54,14 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const mails = [];
 const serve = (devsync) => (req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
+  /* stands in for the AI endpoint cleanup calls: a reply that keeps the note's words */
+  if (p === '/v1/chat/completions') {
+    req.resume();
+    return req.on('end', () => {
+      res.writeHead(200, { 'content-type': TYPES['.json'] });
+      res.end(JSON.stringify({ choices: [{ message: { content: '# Gamma\n\ngamma words to keep, tidied up by the stand-in model for this run.' } }] }));
+    });
+  }
   if (p === '/pin-login.php') {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -85,6 +93,7 @@ async function device(label, engine, devsync = { relayUrl: RELAY }) {
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
   /* a persistent profile: Playwright's throwaway WebKit context cannot put a Blob in IndexedDB */
   const ctx = await pw[engine].launchPersistentContext(path.join(TMP, 'profile-' + label), { viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' });
+  await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   browsers.push(ctx);
   const page = ctx.pages()[0] || await ctx.newPage();
   page.on('pageerror', (e) => errors.push(label + ': ' + e.message));
@@ -105,6 +114,7 @@ const library = (d) => d.page.evaluate(async () => {
       const f = await X.Attach.readLocal(a);
       atts.push([a.name, f ? await f.text() : null]);
     }
+    atts.sort((a, b) => (a[0] < b[0] ? -1 : 1));   // the order of a note's files is not synced
     out.push([n.title, n.html, atts]);
   }
   return out.sort((a, b) => (a[0] + a[1] < b[0] + b[1] ? -1 : 1));
@@ -228,6 +238,53 @@ try {
       return text.includes('alpha from A') && text.includes('alpha from B') && lib.some((n) => n[0] === 'Made on B') && converged([A, B]);
     });
     same((await library(A)).filter((n) => n[0].startsWith('Alpha')).length, 2, 'the note and one conflict copy');
+  });
+
+  /* Clean up with AI archives a copy of the note that lists the same attachments */
+  const WANT = [['manual.pdf', 'pdf bytes'], ['photo.png', 'image bytes'], ['talk.m4a', 'recording bytes']];
+  const filesOf = async (d, title) => ((await library(d)).find((n) => n[0] === title)?.[2] || []).slice();
+  const onBoth = async (want, orig) => {
+    for (const d of [A, B]) same(await filesOf(d, 'Gamma'), want, d.label + ': files on the cleaned note');
+    same(await filesOf(A, 'Gamma — original'), orig, 'A: files on the archived original');
+  };
+  await check('a cleaned note keeps its image, PDF and recording on both devices, once each, through a restart', async () => {
+    await addNote(A, 'n5001', 'Gamma', '<div>gamma words to keep</div>');
+    await A.page.evaluate(() => window.__noetExtras.attachFiles([['photo.png', 'image/png', 'image bytes'], ['manual.pdf', 'application/pdf', 'pdf bytes'], ['talk.m4a', 'audio/mp4', 'recording bytes']]
+      .map(([n, type, t]) => new File([t], n, { type }))));
+    await settle();
+    await until([A, B], 'B has the three files', async () => JSON.stringify(await filesOf(B, 'Gamma')) === JSON.stringify(WANT));
+    await A.page.evaluate(async () => {
+      const AI = window.__noetExtras.AI;
+      AI.setEngine('api'); AI.setRoute('direct'); AI.setUrl(location.origin + '/v1/chat/completions'); AI.setModel('stand-in');
+      window.__noetApp.setState({ activeId: 'n5001' });
+      await AI.cleanupCurrent();
+    });
+    await settle();
+    await until([A, B], 'the cleanup reaches B', async () => (await library(B)).some((n) => n[0] === 'Gamma — original') && (await library(B)).find((n) => n[0] === 'Gamma')[1].includes('stand-in model'));
+    await onBoth(WANT, WANT);
+    for (const d of [A, B]) {
+      await d.page.reload();
+      await d.page.waitForFunction(() => window.__noetApp && window.__noetApp.booted && window.__noetExtras, null, { timeout: 30000 });
+    }
+    for (let i = 0; i < 3; i++) for (const d of [A, B]) await d.page.evaluate(() => window.__noetDevsync.syncNow());
+    await onBoth(WANT, WANT);
+    same(await filesOf(B, 'Gamma — original'), [], 'B: the accepted limit');
+  });
+
+  await check('a file another note lists is not deleted elsewhere; removing the last listing deletes it', async () => {
+    await A.page.evaluate(() => new Promise((done) => window.__noetApp.setState({ activeId: 'n5001' }, () => { window.__noetApp.loadEditor(true); done(); })));
+    await A.page.evaluate(() => window.__noetExtras.Attach.remove(window.__noetApp.state.notes.find((n) => n.id === 'n5001').attachments.find((a) => a.name === 'manual.pdf')));
+    await settle();
+    const rest = WANT.slice(1);
+    for (let i = 0; i < 3; i++) for (const d of [A, B]) await d.page.evaluate(() => window.__noetDevsync.syncNow());
+    same(await filesOf(A, 'Gamma'), rest, 'A: removed from the cleaned note');
+    same(await filesOf(A, 'Gamma — original'), WANT, 'A: kept on the original');
+    same(await filesOf(B, 'Gamma'), WANT, 'B: still has the file and its bytes');
+    same(await filesOf(B, 'Gamma — original'), [], 'B: nothing moved to the original');
+    await A.page.evaluate(() => window.__noetApp.deleteNote('orig-n5001'));
+    await settle();
+    await until([A, B], 'the original is gone on both', async () => !(await library(B)).some((n) => n[0] === 'Gamma — original') && converged([A, B]));
+    for (const d of [A, B]) same(await filesOf(d, 'Gamma'), rest, d.label + ': still on the cleaned note');
   });
 
   await check('a delete made after an offline edit wins, and the edit is in the Trash on both', async () => {
@@ -456,6 +513,100 @@ try {
     hosted.configure();
   });
 
+  /* ---------- the Trash: notes deleted before sync, on both devices, and after ---------- */
+  let J, K;
+  const inTrash = (d) => d.page.evaluate(() => window.NoetTrash.list().then((l) => l.map((i) => i.note.title).filter((t) => /^Trash /.test(t)).sort()));
+  const del = (d, id) => d.page.evaluate((id) => window.__noetApp.deleteNote(id), id);
+  const titled = async (d, title) => (await library(d)).find((n) => n[0] === title);
+  await check('a note deleted before sync was turned on is still in the Trash after, and Restore takes it and its file to the other device', async () => {
+    J = await device('J', engines[0]); K = await device('K', engines[1]);
+    await addNote(J, 'n4001', 'Trash before sync', '<div>deleted with sync off</div>');
+    await J.page.evaluate(() => window.__noetExtras.attachFiles([new File(['trashed file bytes'], 't.txt', { type: 'text/plain' })]));
+    await settle();
+    await del(J, 'n4001');
+    await J.page.evaluate(() => window.__noetDevsync.open());
+    await J.page.click('[data-dv=on]');
+    await J.page.fill('[data-dv=email]', 'trash@example.com');
+    await J.page.click('[data-dv=send]');
+    await J.page.fill('[data-dv=pin]', '123456');
+    await J.page.click('[data-dv=verify]');
+    const c = await J.page.textContent('[data-dv=thecode]');
+    await K.page.evaluate(([c, host]) => window.__noetDevsync.join(c, '', { confirmHost: host }), [c, new URL(RELAY).host]);
+    await until([J, K], 'paired', () => converged([J, K]));
+    same(await inTrash(J), ['Trash before sync'], 'still in the Trash');
+    await J.page.evaluate(() => window.__noetDevsync.open('trash'));
+    await J.page.click('#__dv .row:has-text("Trash before sync") [data-dv=restore]');
+    await until([J, K], 'restored on K', async () => (await titled(K, 'Trash before sync'))?.[2][0]?.[1] === 'trashed file bytes' && converged([J, K]));
+    same(await inTrash(J), [], 'gone from the Trash');
+  });
+  await check('Delete forever on one device empties the copy the other one kept', async () => {
+    await addNote(K, 'n4002', 'Trash then forever', '<div>emptied</div>');
+    await until([J, K], 'on both', () => converged([J, K]));
+    await del(K, 'n4002');
+    await until([J, K], 'in both Trashes', async () => (await inTrash(J)).length === 1 && (await inTrash(K)).length === 1);
+    await J.page.evaluate(() => window.NoetTrash.forever(['n4002']));
+    await until([J, K], 'gone from both', async () => !(await inTrash(J)).length && !(await inTrash(K)).length);
+  });
+  await check('a file a synced Trash entry needs is not removed with a local copy of it, and Restore brings it back', async () => {
+    await addNote(K, 'n4004', 'Trash shared file', '<div>deleted on K</div>');
+    await K.page.evaluate(() => window.__noetExtras.attachFiles([new File(['shared synced bytes'], 's.txt', { type: 'text/plain' })]));
+    await until([J, K], 'on both', () => converged([J, K]));
+    /* J holds a second note listing the same file, as a cleanup's archived copy does */
+    const meta = await J.page.evaluate(() => new Promise((done) => {
+      const a = window.__noetApp, n = a.state.notes.find((x) => x.id === 'n4004');
+      a.setState({ notes: a.state.notes.concat([{ id: 'n4005', title: 'Holder', html: '<div>holder</div>', folder: null, updated: Date.now(), attachments: n.attachments.map((m) => Object.assign({}, m)) }]) },
+        () => { a.persist(); done(n.attachments[0]); });
+    }));
+    await settle();
+    await del(K, 'n4004');
+    await until([J, K], 'only J\'s synced Trash has it', async () => !(await titled(J, 'Trash shared file')) && (await inTrash(J)).includes('Trash shared file'));
+    same(await J.page.evaluate(() => window.__noetPlatform.store.kvGet('trash.n.n4004')), null, 'J keeps no copy of its own');
+    await J.page.evaluate(async (meta) => {
+      const a = window.__noetApp; a.openNote('n4005'); await new Promise((r) => setTimeout(r, 300));
+      await window.__noetExtras.Attach.remove(meta);
+    }, meta);
+    await J.page.evaluate(() => window.NoetTrash.restore('n4004'));
+    same((await titled(J, 'Trash shared file'))?.[2], [['s.txt', 'shared synced bytes']], 'restored with its file');
+  });
+  await check('a file is kept when its note was restored elsewhere and this device has not applied that yet', async () => {
+    await addNote(K, 'n4006', 'Trash unsettled', '<div>deleted, then restored on K</div>');
+    await K.page.evaluate(() => window.__noetExtras.attachFiles([new File(['unsettled bytes'], 'u.txt', { type: 'text/plain' })]));
+    await until([J, K], 'on both', () => converged([J, K]));
+    const meta = await J.page.evaluate(() => new Promise((done) => {
+      const a = window.__noetApp, n = a.state.notes.find((x) => x.id === 'n4006');
+      a.setState({ notes: a.state.notes.concat([{ id: 'n4007', title: 'Holder two', html: '<div>holder</div>', folder: null, updated: Date.now(), attachments: n.attachments.map((m) => Object.assign({}, m)) }]) },
+        () => { a.persist(); done(n.attachments[0]); });
+    }));
+    await settle();
+    await del(K, 'n4006');
+    await until([J, K], 'deleted on J', async () => !(await titled(J, 'Trash unsettled')) && (await inTrash(J)).includes('Trash unsettled'));
+    /* J keeps pulling but cannot apply to the app (as while it is still loading) */
+    await J.page.evaluate(() => { window.__noetApp.booted = false; });
+    await K.page.evaluate(() => window.NoetTrash.restore('n4006'));
+    await until([J, K], 'the restore reached J, unapplied', async () => !(await inTrash(J)).includes('Trash unsettled'));
+    expect(!(await titled(J, 'Trash unsettled')), 'not in J\'s library yet');
+    const kept = await J.page.evaluate(async (meta) => {
+      const a = window.__noetApp; a.openNote('n4007'); await new Promise((r) => setTimeout(r, 300));
+      await window.__noetExtras.Attach.remove(meta);
+      const f = await window.__noetExtras.Attach.readLocal(meta);
+      window.__noetApp.booted = true;
+      return f ? f.text() : null;
+    }, meta);
+    same(kept, 'unsettled bytes', 'the bytes are still on J');
+    await until([J, K], 'back on J', async () => (await titled(J, 'Trash unsettled'))?.[2][0]?.[1] === 'unsettled bytes');
+  });
+  await check('turning sync off keeps in the Trash what another device deleted, with its file', async () => {
+    await addNote(K, 'n4003', 'Trash kept', '<div>deleted on K</div>');
+    await K.page.evaluate(() => window.__noetExtras.attachFiles([new File(['kept bytes'], 'k.txt', { type: 'text/plain' })]));
+    await until([J, K], 'on both', () => converged([J, K]));
+    await del(K, 'n4003');
+    await until([J, K], 'gone from J', async () => !(await titled(J, 'Trash kept')) && (await inTrash(J)).includes('Trash kept'));
+    await J.page.evaluate(() => window.__noetDevsync.turnOff());
+    same(await inTrash(J), ['Trash kept'], 'still there with sync off');
+    await J.page.evaluate(() => window.NoetTrash.restore('n4003'));
+    same((await titled(J, 'Trash kept'))?.[2], [['k.txt', 'kept bytes']], 'restored with its file');
+  });
+
   /* a server someone else runs: it records what it is sent */
   const rogueSeen = [];
   const rogue = http.createServer((req, res) => {
@@ -527,3 +678,4 @@ try {
 }
 console.log(`devsync: ${passed}/${EXPECTED_CHECKS} checks`);
 if (!process.exitCode) process.exitCode = failed || passed !== EXPECTED_CHECKS ? 1 : 0;
+process.exit(process.exitCode);   // the relays would hold it open; the exit handler above stops them

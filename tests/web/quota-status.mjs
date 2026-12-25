@@ -45,6 +45,7 @@ const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (
 const b = await webkit.launch();
 try {
   const ctx = await b.newContext(devices['iPad Pro 11'] || {});
+  await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   await ctx.addInitScript(() => { localStorage.setItem('noet.cloud.on', '1'); });
   const page = await ctx.newPage();
   await page.goto(origin + '/Notes.dc.html');

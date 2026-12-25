@@ -66,6 +66,9 @@ if [ -n "$SYNC_CFG" ]; then
   echo "sync-config: $(basename "$SYNC_CFG")"
 fi
 
+# an official build (NOET_REPORT_* set by the deploy) gets the report intake settings; any other sends nothing
+if [ -n "${NOET_REPORT_ENDPOINT:-}" ]; then node "$BASE/scripts/report-config.mjs" "$DEST/noet-report-config.js"; fi
+
 # pre-IndexedDB guard (storage plan §2.8): a browser that moved its library into
 # IndexedDB has NO localStorage copy left. An older build would boot it as a fresh
 # install with seed notes n1..n5 — which push to server on sign-in. Refuse a bundle

@@ -101,15 +101,30 @@
     return out;
   }
 
-  async function inflateRaw(data) {
+  /* `max` (optional): the bytes are counted as they unpack, and unpacking stops past it, whatever
+     size the headers claim */
+  async function inflateRaw(data, max) {
     if (typeof DecompressionStream === 'undefined') { const e = new Error('this browser cannot open compressed zips'); e.noInflate = true; throw e; }
     const ds = new DecompressionStream('deflate-raw');
-    const out = await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer();
-    return new Uint8Array(out);
+    const stream = new Blob([data]).stream().pipeThrough(ds);
+    if (max === undefined) return new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = stream.getReader(), chunks = [];
+    let n = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      n += value.length;
+      if (n > max) { reader.cancel().catch(() => {}); throw Object.assign(new Error('too large once unpacked'), { tooBig: true }); }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const c of chunks) { out.set(c, at); at += c.length; }
+    return out;
   }
 
   /* one entry's bytes. Throws with a short, plain reason (it becomes the import's report). */
-  async function read(b, e) {
+  async function read(b, e, max) {
     if (e.zip64) throw new Error('too large (ZIP64)');
     if (e.encrypted) throw new Error('password-protected');
     if (e.unsized) throw new Error('its size is not recorded');
@@ -120,10 +135,11 @@
     if (start + e.csize > b.length) throw new Error('damaged (cut short)');
     const raw = b.subarray(start, start + e.csize);
     let data;
+    if (max !== undefined && e.method === 0 && raw.length > max) throw Object.assign(new Error('too large once unpacked'), { tooBig: true });
     if (e.method === 0) data = raw.slice();
     else {
-      try { data = await inflateRaw(raw); }
-      catch (err) { if (err && err.noInflate) throw err; throw new Error('damaged (could not decompress)'); }
+      try { data = await inflateRaw(raw, max); }
+      catch (err) { if (err && (err.noInflate || err.tooBig)) throw err; throw new Error('damaged (could not decompress)'); }
     }
     if (data.length !== e.usize || crc32(data) !== e.crc) throw new Error('damaged (checksum does not match)');
     return data;

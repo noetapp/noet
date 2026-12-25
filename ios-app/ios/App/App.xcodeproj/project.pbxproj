@@ -18,6 +18,8 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		A4A0000100000000000000B1 /* NoetNative.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A0000100000000000000F1 /* NoetNative.swift */; };
 		A4A0000100000000000000B2 /* NoetTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A0000100000000000000F2 /* NoetTransfer.swift */; };
+		A4A0000100000000000000B3 /* NoetSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A0000100000000000000F3 /* NoetSpeech.swift */; };
+		A4A0000100000000000000B4 /* SpeechCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A0000100000000000000F4 /* SpeechCore.swift */; };
 		A4A0000200000000000000B2 /* NoetBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A0000200000000000000F2 /* NoetBridgeViewController.swift */; };
 /* End PBXBuildFile section */
 
@@ -35,6 +37,8 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A4A0000100000000000000F1 /* NoetNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugins/NoetNative.swift; sourceTree = "<group>"; };
 		A4A0000100000000000000F2 /* NoetTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugins/NoetTransfer.swift; sourceTree = "<group>"; };
+		A4A0000100000000000000F3 /* NoetSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugins/NoetSpeech.swift; sourceTree = "<group>"; };
+		A4A0000100000000000000F4 /* SpeechCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechCore.swift; path = ../../../../desktop/src-tauri/swift/SpeechCore.swift; sourceTree = "<group>"; };
 		A4A0000200000000000000F2 /* NoetBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoetBridgeViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -74,6 +78,8 @@
 				A4A0000200000000000000F2 /* NoetBridgeViewController.swift */,
 				A4A0000100000000000000F1 /* NoetNative.swift */,
 				A4A0000100000000000000F2 /* NoetTransfer.swift */,
+				A4A0000100000000000000F3 /* NoetSpeech.swift */,
+				A4A0000100000000000000F4 /* SpeechCore.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -171,6 +177,8 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A4A0000100000000000000B1 /* NoetNative.swift in Sources */,
 				A4A0000100000000000000B2 /* NoetTransfer.swift in Sources */,
+				A4A0000100000000000000B3 /* NoetSpeech.swift in Sources */,
+				A4A0000100000000000000B4 /* SpeechCore.swift in Sources */,
 				A4A0000200000000000000B2 /* NoetBridgeViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

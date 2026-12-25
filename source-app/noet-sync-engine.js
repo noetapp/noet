@@ -308,6 +308,14 @@ function create(opts) {
     const haveN = new Set(ctx.notes.map((n) => n.id));
     const haveF = new Set(ctx.folders.map((f) => f.id));
     let dirtyMeta = false;
+    /* a delete still queued for a note that is here again (restored from the Trash) is cancelled,
+       and the note goes back to the revision it was deleted at, so its push is an ordinary update */
+    for (const op of meta.outbox.slice()) {
+      if (op.kind !== 'deleteNote' || !haveN.has(op.target)) continue;
+      meta.outbox.splice(meta.outbox.indexOf(op), 1);
+      if (!meta.notes[op.target]) meta.notes[op.target] = { rev: op.baseRev || 0, updated: null };
+      dirtyMeta = true;
+    }
     for (const id of Object.keys(meta.notes)) {
       if (haveN.has(id) || lww(id)) continue;
       const S = meta.notes[id];
@@ -407,6 +415,8 @@ function create(opts) {
     for (const op of ops) {
       if (meta.outbox.indexOf(op) < 0) continue;
       if (op.kind === 'deleteNote') {
+        /* restored during this cycle: the next one's prepare() cancels the delete */
+        if (!lww(op.target) && (await readState()).notes.some((n) => n.id === op.target)) continue;
         const r = await call('DELETE', '/note?id=' + encodeURIComponent(op.target) + '&baseRev=' + (op.baseRev || 0));
         if (r.conflict) {
           const ctx = Ctx(await readState());

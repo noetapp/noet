@@ -50,6 +50,7 @@ const results = [];
 const browser = await chromium.launch({ headless: true });
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+  await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   const dialogs = [];
   ctx.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
   await ctx.route('**/*', (route) => {

@@ -7,6 +7,7 @@ class NoetBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(NoetNativePlugin())
         bridge?.registerPluginInstance(NoetTransferPlugin())
+        bridge?.registerPluginInstance(NoetSpeechPlugin())
         if let wv = webView { NoetContentViewPatch.apply(to: wv) }
     }
 

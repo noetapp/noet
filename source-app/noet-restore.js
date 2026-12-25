@@ -142,8 +142,8 @@ const print = (n, sanitize) => JSON.stringify([n.title || '', String(sanitize(n.
 const isBlank = (n) => !(n.attachments || []).length && !/<(img|hr|table)\b/i.test(n.html || '') &&
   !String(n.html || '').replace(/<[^>]*>|&nbsp;|\s/g, '');
 
-/* attachments whose id another note here already uses get an id of their own (removing an
-   attachment deletes its bytes, so two notes must not share one) */
+/* attachments whose id another note here already uses get an id of their own, so that the
+   restored note does not share a file with it */
 function reId(note, noteId, taken) {
   const map = {};
   note.attachments.forEach((a) => { if (taken.has(a.id)) map[a.id] = uuidFrom(noteId + '|' + a.id); });

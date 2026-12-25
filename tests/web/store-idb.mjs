@@ -186,6 +186,7 @@ async function scenarioPQ() {
   const logs = [];
   try {
     const ctx = await b.newContext(devices['iPad Pro 11'] || {});
+    await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
     const page = await ctx.newPage();
     watchConsole(page, logs);
     const L = personalLocal(rig.rv);
@@ -284,6 +285,7 @@ async function scenarioO() {
   const b = await webkit.launch();
   try {
     const ctx = await b.newContext(devices['iPad Pro 11'] || {});
+    await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
     const page = await ctx.newPage();
     const L = personalLocal(rig.rv);
     await seedLocal(page, L.entries);
@@ -319,6 +321,7 @@ async function scenarioW(engineName) {
   const tag = 'W-' + engineName;
   try {
     const ctx = await b.newContext(engineName === 'webkit' ? (devices['iPad Pro 11'] || {}) : {});
+    await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
     const page = await ctx.newPage();
     watchConsole(page, logs);
     const sub = lib.notes.slice(0, 300);
@@ -373,6 +376,7 @@ async function scenarioA() {
   const logs = [];
   try {
     const ctx = await b.newContext();
+    await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
     const page = await ctx.newPage();
     watchConsole(page, logs);
     await seedLocal(page, { 'catnotes.v1': JSON.stringify({ notes: lib.notes.slice(0, 50), folders: lib.folders, activeId: 'L3', tabs: ['L3'] }) });
@@ -429,6 +433,7 @@ async function scenarioA() {
     // used, so the cap goes on a FRESH context before the app ever opens IndexedDB: 4 MB,
     // a small library, then one big note that cannot fit.
     const qctx = await b.newContext();
+    await qctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
     const qp = await qctx.newPage();
     watchConsole(qp, logs);
     const cdp = await qctx.newCDPSession(qp);
@@ -474,6 +479,7 @@ async function scenarioC() {
   try {
     const mk = async (name) => {
       const ctx = await b.newContext();
+      await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
       const page = await ctx.newPage();
       await seedLocal(page, { 'catnotes.v1': JSON.stringify({ notes: lib.notes.slice(0, 20).map((n) => Object.assign({}, n, { id: name + n.id })), folders: [] }), 'noet.sync.cfg': JSON.stringify({ token: TOKEN, pass: 'twin-pass' }) });
       await page.goto(origin + '/Notes.dc.html');

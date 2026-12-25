@@ -358,6 +358,7 @@ function makeToolkit(run) {   // run = { engine, browser, sink, external, contex
         ctx.close = async () => { await close(); rmSync(ud, { recursive: true, force: true }); };
       } else ctx = await run.browser.newContext(opts);
       run.contexts.push(ctx);
+      await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
       if (init) await ctx.addInitScript(init);   // runs before any page script (the noet://open checks stub Capacitor.Plugins.App)
       const svcUrl = cloudSvc ? cloudSvc.url : null;
       /* only network URLs are answered locally. blob: and data: are the page's own memory:
@@ -577,7 +578,7 @@ async function hooksCheck(t, size) {
   if (phone) t.expect(sf.head === 1 && sf.headBox === 1 && sf.rail === 0 && sf.mode === 'drawer', tag + 'the search field is `.tk-listhead input` inside .tk-searchbox, and the sidebar has none: ' + JSON.stringify(sf));
   else t.expect(sf.head === 0 && sf.rail === 1 && sf.mode === 'full', tag + 'the search field is in the sidebar (.tk-rail .tk-searchbox input) and the index head has none: ' + JSON.stringify(sf));
   // New note + 3 smart views + 1 favourite + 2 folders + Settings
-  t.expect(sf.rows === 8, tag + 'the sidebar has 8 .tk-railrow rows for the seeded library (got ' + sf.rows + ')');
+  t.expect(sf.rows === 9, tag + 'the sidebar has 9 .tk-railrow rows for the seeded library (got ' + sf.rows + ')');
   t.expect(JSON.stringify(sf.favs) === '["Alpha"]', tag + 'the Favorites section reads as the iOS probe reads it: ' + JSON.stringify(sf.favs));
 
   /* rows: count, order, and three element children — title, snippet, meta */
@@ -1807,7 +1808,7 @@ const CHECKS = [
         ledger: (document.querySelector('.dk-ledger') || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim(), inRailSearch: document.querySelectorAll('.tk-rail input').length };
     });
     t.expect(d.mode === 'drawer', 'the drawer renders the full sidebar (data-mode "' + d.mode + '")');
-    t.expect(d.rows.length === 8 && d.rows.every((r) => r.h >= 44), 'every drawer row (.tk-railrow) is a 44px tap target: ' + JSON.stringify(d.rows));
+    t.expect(d.rows.length === 9 && d.rows.every((r) => r.h >= 44), 'every drawer row (.tk-railrow) is a 44px tap target: ' + JSON.stringify(d.rows));
     t.expect(d.btns.length >= 2 && d.btns.every((x) => x >= 44), 'the drawer\'s small buttons (.tk-railbtn) are 44px tap targets: ' + JSON.stringify(d.btns));
     t.expect(d.headH === 52 && d.footH >= 48 && d.footInside, 'drawer head is 52px and .tk-railfoot (ledger + Settings) sits inside the drawer (head ' + d.headH + ', foot ' + d.footH + ')');
     t.expect(d.fold === 'none' && d.inRailSearch === 0, 'no fold button and no search field in the drawer (fold display ' + d.fold + ', inputs ' + d.inRailSearch + ')');
@@ -2086,9 +2087,9 @@ const CHECKS = [
         const g = await page.evaluate(railGeo), png = readPng(await page.screenshot()), k = png.w / g.vw;
         t.expect(g.mode === mode && Number.isInteger(k) && k >= 1, tag + 'screenshot taken in that mode at an integer scale (mode ' + g.mode + ', scale ' + k + ')');
         const scan = g.icons.map((ic) => ({ n: ic.n, px: painted(png, ic, k) }));
-        // full: fold, search, +, 3 smart views, star, favourite-folder dot, new-folder +, 2 folder dots,
-        //       ledger icon + dot, settings, theme chip, wordmark dot.  icons: tile, search, +, 3 smart views, 2 dots, settings
-        const want = mode === 'full' ? 16 : 9;
+        // full: fold, search, +, 3 smart views, Trash, star, favourite-folder dot, new-folder +, 2 folder dots,
+        //       ledger icon + dot, settings, theme chip, wordmark dot.  icons: tile, search, +, 3 smart views, Trash, 2 dots, settings
+        const want = mode === 'full' ? 17 : 10;
         t.expect(scan.length === want, tag + 'the sidebar shows ' + want + ' icons (found ' + scan.length + ': ' + scan.map((s) => s.n).join(' | ') + ')');
         const blank = scan.filter((s) => s.px === 0);
         t.expect(blank.length === 0, tag + 'every icon paints pixels — blank: ' + blank.map((s) => s.n).join(' | '));
@@ -4481,7 +4482,8 @@ const CHECKS = [
         const b = el.getBoundingClientRect(); if (!b.width) continue;
         const name = (el.getAttribute('aria-label') || el.textContent || el.id || el.className).replace(/\s+/g, ' ').trim().slice(0, 26);
         if (b.right > R + 0.5 || b.left < L - 0.5) out.push({ name, l: Math.round(b.left), r: Math.round(b.right) });
-        if (Math.min(b.width, b.height) < 44) small.push({ name, w: Math.round(b.width), h: Math.round(b.height) });
+        const hit = el.type === 'checkbox' && el.closest('label') ? el.closest('label').getBoundingClientRect() : b;   // the whole row ticks it
+        if (Math.min(hit.width, hit.height) < 44) small.push({ name, w: Math.round(hit.width), h: Math.round(hit.height) });
       }
       return { box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.bottom)], vw: innerWidth, vh: innerHeight, n: c.querySelectorAll('button, input').length, out, small };
     });

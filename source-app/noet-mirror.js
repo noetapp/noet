@@ -73,6 +73,12 @@ const M = {
     return Cap.convertFileSrc(enc);
   },
 
+  /* the attachment's file on this phone, or null while it is not here (native code reads it) */
+  pathFor(a) {
+    const f = this.fileOf(a);
+    return this.on && f && this.dir && this.done.has(f) ? this.abs(f) : null;
+  },
+
   store() { const P = window.__noetPlatform; return P && P.store && P.store.execSet ? P.store : null; },
   cloud() { return window.__noetExtras && window.__noetExtras.Cloud; },
   cfg() { return window.__NOET_SYNC_CONFIG || {}; },
@@ -153,6 +159,12 @@ const M = {
     return this.cycling;
   },
 
+  /* files of notes in the Trash are still wanted (a restore must find them) */
+  async withTrash(state) {
+    if (!window.NoetTrash) return state;
+    return Object.assign({}, state, { notes: ((state && state.notes) || []).concat(await window.NoetTrash.notes()) });
+  },
+
   wantSet(state) {
     const notes = ((state && state.notes) || []).filter((n) => n && !n.deleted);
     const recent = new Set(notes.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 50).map((n) => n.id));
@@ -180,7 +192,7 @@ const M = {
     if (!state || !Array.isArray(state.notes) || !state.notes.length) return null;
     this.lastCycle = Date.now();
     await this.configure();
-    const want = this.wantSet(state);
+    const want = this.wantSet(await this.withTrash(state));
     const mf = await this.manifest(true);
     if (!mf) return null;
     const rows = await s.query('SELECT file,origin,uploaded,state,unref_since FROM att_local');
@@ -338,7 +350,7 @@ const M = {
     if (!rows.length) return 0;
     await this.configure();
     const state = await window.__noetExtras.readStateFull();
-    const want = this.wantSet(state);
+    const want = this.wantSet(await this.withTrash(state));
     let n = 0;
     for (const r of rows) {
       if (!want.has(r.file)) continue;              // removed before it ever uploaded: GC handles it

@@ -23,13 +23,20 @@
 <script src="./noet-auth.js"></script>
 <script src="./noet-openlink.js"></script>
 <script src="./noet-news.js"></script>
+<script src="./noet-report-config.js"></script>
+<script src="./noet-report.js"></script>
+<script src="./noet-about.js"></script>
 <script src="./noet-zip.js"></script>
+<script src="./noet-attsearch.js"></script>
 <script src="./noet-mirror.js"></script>
 <script src="./noet-ai-crypt.js"></script>
 <script src="./noet-ai-endpoint.js"></script>
+<script src="./noet-transcribe.js"></script>
 <script src="./noet-theme.js"></script>
 <script src="./noet-restore.js"></script>
 <script src="./noet-devsync-engine.js"></script>
+<script src="./noet-trash.js"></script>
+<script src="./noet-checklist.js"></script>
 <script src="./noet-qr-make.js"></script>
 <script src="./noet-devsync.js"></script>
 <script src="./noet-extras.js"></script>
@@ -82,6 +89,14 @@
   #ed ul, #ed ol { margin:.3em 0 .5em; padding-left:1.5em; }
   #ed li { margin:.16em 0; }
   #ed li::marker { color:var(--accent-ink,#cba6f7); }
+  /* checklists (noet-checklist.js): the box sits in the item's left padding, which is what a click hits */
+  html body #ed ul[data-checklist] { list-style:none; padding-left:0; }
+  html body #ed ul[data-checklist] ul[data-checklist] { padding-left:1.9em; }
+  html body #ed ul[data-checklist] > li { position:relative; padding-left:2em; }
+  #ed ul[data-checklist] > li::before { content:''; position:absolute; left:.2em; top:.3em; width:1.05em; height:1.05em; box-sizing:border-box; border:1.5px solid var(--accent-deep,#cba6f7); border-radius:.28em; cursor:pointer; }
+  #ed ul[data-checklist] > li[data-check="1"]::before { background:var(--accent-deep,#cba6f7); }
+  #ed ul[data-checklist] > li[data-check="1"]::after { content:''; position:absolute; left:.58em; top:.43em; width:.28em; height:.56em; border:solid var(--sheet-bg,#1e1e2e); border-width:0 .13em .13em 0; transform:rotate(45deg); pointer-events:none; }
+  #ed ul[data-checklist] > li[data-check="1"] { color:var(--mute,#82869e); text-decoration:line-through; }
   #ed blockquote { margin:.6em 0; padding:.1em 0 .1em 1em; border-left:3px solid var(--accent-deep,#cba6f7); color:var(--quote-fg,#a6adc8); font-style:italic; }
   #ed pre { margin:.7em 0; padding:.85em 1em; background:var(--code,#313244); border-radius:10px; font-family:var(--mono,ui-monospace,Menlo,'JetBrains Mono',monospace); font-size:.86em; line-height:1.55; white-space:pre-wrap; overflow-x:auto; }
   #ed code { font-family:var(--mono,ui-monospace,Menlo,'JetBrains Mono',monospace); font-size:.88em; background:var(--code,#313244); padding:.1em .35em; border-radius:5px; }
@@ -142,6 +157,7 @@
                 <sc-if value="{{ s.isAll }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2.5"></rect><path d="M9 8.5h6M9 12h6M9 15.5h3.5"></path></svg></sc-if>
                 <sc-if value="{{ s.isRecent }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4.2l2.6 1.8"></path></svg></sc-if>
                 <sc-if value="{{ s.isArchived }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="4" rx="1.2"></rect><path d="M5 8.5v9.5A1.5 1.5 0 0 0 6.5 19.5h11a1.5 1.5 0 0 0 1.5-1.5V8.5M10 12.5h4"></path></svg></sc-if>
+                <sc-if value="{{ s.isTrash }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v5.5M14 10.5v5.5"></path></svg></sc-if>
                 <span class="dk-grow">{{ s.name }}</span>
                 <span class="dk-count">{{ s.count }}</span>
               </button>
@@ -236,6 +252,7 @@
             <sc-if value="{{ s.isAll }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2.5"></rect><path d="M9 8.5h6M9 12h6M9 15.5h3.5"></path></svg><span class="dk-ibadge">{{ s.badge }}</span></sc-if>
             <sc-if value="{{ s.isRecent }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4.2l2.6 1.8"></path></svg></sc-if>
             <sc-if value="{{ s.isArchived }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="4" rx="1.2"></rect><path d="M5 8.5v9.5A1.5 1.5 0 0 0 6.5 19.5h11a1.5 1.5 0 0 0 1.5-1.5V8.5M10 12.5h4"></path></svg></sc-if>
+            <sc-if value="{{ s.isTrash }}" hint-placeholder-val="{{ false }}"><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v5.5M14 10.5v5.5"></path></svg></sc-if>
           </button>
         </sc-for>
         <span class="dk-isep"></span>
@@ -293,6 +310,7 @@
     </div>
     </sc-if>
     <div class="tk-listscroll dk-listscroll">
+      <sc-if value="{{ stillReading }}" hint-placeholder-val="{{ false }}"><div class="dk-reading" role="status">{{ stillReadingText }}</div></sc-if>
       <!-- the pinned ⇄ Clipboard (Option D phase 5): a card above the day groups in every view but
            Archived (while searching, only when the Clipboard itself matches). It is NOT a
            .tk-listitem: not a note row (no swipe, not in the count, not in the probes' titles).
@@ -313,7 +331,7 @@
         <sc-for list="{{ g.rows }}" as="n" hint-placeholder-count="3">
         <div class="tk-listitem dk-irow" data-tk-id="{{ n.key }}" data-on="{{ n.on }}" data-pick="{{ n.pick }}" role="button" tabIndex="{{ n.tab }}" aria-current="{{ n.cur }}" onClick="{{ rowOpen }}" onKeyDown="{{ rowKey }}" onContextMenu="{{ rowMenu }}" draggable="{{ true }}" onDragStart="{{ rowDragStart }}" onDragEnd="{{ rowDragEnd }}">
           <div class="tk-rowtitle dk-rowtitle" title="{{ n.tip }}"><sc-if value="{{ n.hasIco }}" hint-placeholder-val="{{ false }}"><span class="dk-rowico" style="background:{{ n.iconBg }} center / contain no-repeat;"></span></sc-if><sc-if value="{{ n.hasEmoji }}" hint-placeholder-val="{{ false }}"><span class="dk-rowemoji">{{ n.iconText }}</span></sc-if><span class="dk-rowname">{{ n.title }}</span><sc-if value="{{ n.star }}" hint-placeholder-val="{{ false }}"><svg class="dk-rowstar" viewBox="0 0 24 24" role="img" aria-label="Favorite"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg></sc-if></div>
-          <div class="tk-rowsnip dk-rowsnip" data-empty="{{ n.blank }}">{{ n.snippet }}</div>
+          <div class="tk-rowsnip dk-rowsnip" data-empty="{{ n.blank }}" data-file="{{ n.inFile }}">{{ n.snippet }}</div>
           <div class="tk-rowmeta dk-rowmeta" data-tag="{{ n.tagOn }}"><span class="dk-rowdate">{{ n.date }}</span><sc-if value="{{ n.hasTag }}" hint-placeholder-val="{{ false }}"><span class="dk-rowtag" title="{{ n.tagTitle }}" style="--dot:{{ n.dot }};"><sc-if value="{{ n.hasUp }}" hint-placeholder-val="{{ false }}"><span class="dk-tagup">{{ n.tagUp }}</span><span class="dk-tagsep" aria-hidden="true">›</span></sc-if><span class="dk-tagleaf">{{ n.tagLeaf }}</span></span></sc-if></div>
         </div>
         </sc-for>
@@ -715,6 +733,13 @@
                 <span class="dk-newstext"><span class="dk-newsname">What’s New</span><span class="dk-newsline" data-tone="{{ newsCardTone }}">{{ newsCardLine }}</span>
                   <sc-if value="{{ newsCardOk }}" hint-placeholder-val="{{ true }}"><button class="dk-newslink" onClick="{{ openNewsAll }}"><span>See every release…</span><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></button></sc-if></span>
               </div>
+              <!-- About & help: the disclaimer (noet-about.js) and the in-app reporter (noet-report.js) -->
+              <div class="dk-sethelp">
+                <span class="dk-settile" aria-hidden="true"><svg class="dk-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"></circle><path d="M9.7 9.5a2.4 2.4 0 1 1 3.4 2.4c-.8.4-1.1.9-1.1 1.8M12 16.8v.2"></path></svg></span>
+                <span class="dk-newstext"><span class="dk-newsname">About &amp; help</span><span class="dk-newsline">No warranty. Back up your notes.</span>
+                  <button class="dk-helplink dk-aboutlink" onClick="{{ openAbout }}"><span>About using noet…</span><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></button>
+                  <button class="dk-helplink dk-reportlink" onClick="{{ openReport }}"><span>Report a problem…</span><svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></button></span>
+              </div>
             </div>
           </div>
 
@@ -1008,6 +1033,7 @@ const CMDS = [
   { id:'p', name:'Body text', icon:'¶', hint:'', kw:'paragraph body normal' },
   { id:'ul', name:'Bullet list', icon:'•', hint:'- ', kw:'bullet unordered list' },
   { id:'ol', name:'Numbered list', icon:'1.', hint:'1. ', kw:'numbered ordered list' },
+  { id:'check', name:'Checklist', icon:'☐', hint:'[] ', kw:'checklist checkbox todo task tick' },
   { id:'quote', name:'Quote block', icon:'❝', hint:'> ', kw:'quote blockquote' },
   { id:'code', name:'Code block', icon:'{}', hint:'```', kw:'code block pre' },
   { id:'inlinecode', name:'Inline code', icon:'`', hint:'', kw:'inline code mono' },
@@ -1958,6 +1984,7 @@ class Component extends DCLogic {
           // has nothing to do with how Noet renders the table — honoring it
           // locks columns narrow. Auto layout sizes columns to content.
           const ok = (ch.tagName === 'A' && n === 'href' && (/^https?:/i.test(at.value) || /^#att-[A-Za-z0-9_-]{6,64}$/.test(at.value))) ||
+                     (ch.tagName === 'UL' && n === 'data-checklist') || (ch.tagName === 'LI' && n === 'data-check' && /^[01]$/.test(at.value)) ||
                      ((ch.tagName === 'TD' || ch.tagName === 'TH') && (n === 'colspan' || n === 'rowspan'));
           if (!ok) ch.removeAttribute(at.name);
         });
@@ -2104,13 +2131,20 @@ class Component extends DCLogic {
   }
   markdownShortcut(e) {
     const l = this.lineText(); if (!l) return;
-    const map = { '#':'h1', '##':'h2', '###':'h3', '-':'ul', '*':'ul', '1.':'ol', '>':'quote' };
+    const map = { '#':'h1', '##':'h2', '###':'h3', '-':'ul', '*':'ul', '1.':'ol', '>':'quote', '[]':'check', '[ ]':'check', '[x]':'checkdone' };
     const cmd = map[l.text];
     if (!cmd) return;
+    /* "[]" is also ordinary writing: only at the start of a line is it a checklist */
+    if (cmd.startsWith('check') && (!this.lineStart(l.node) || (window.NoetChecklist && window.NoetChecklist.itemOf(l.node)))) return;
     e.preventDefault();
     const r = document.createRange(); r.setStart(l.node, 0); r.setEnd(l.node, l.offset); r.deleteContents();
     this.caretAfterCut(l.node, r);
     this.runCmd(cmd, true);
+  }
+  lineStart(node) {
+    let p = node.previousSibling;
+    while (p && p.nodeType === 3 && !p.textContent) p = p.previousSibling;
+    return (!p || /^(BR|DIV|P|UL|OL|H[1-6]|BLOCKQUOTE|PRE|HR|TABLE)$/.test(p.nodeName)) && (node.parentNode === this.ed || /^(DIV|P|LI)$/.test(node.parentNode.nodeName));
   }
   fenceShortcut(e) {
     const l = this.lineText(); if (!l || l.text !== '``') return;
@@ -2321,7 +2355,8 @@ class Component extends DCLogic {
     switch (id) {
       case 'h1': case 'h2': case 'h3': this.block(id.toUpperCase()); break;
       case 'p': this.block('DIV'); break;
-      case 'ul': E('insertUnorderedList'); break;
+      case 'ul': if (!(window.NoetChecklist && window.NoetChecklist.toBullet())) E('insertUnorderedList'); break;
+      case 'check': case 'checkdone': if (window.NoetChecklist) window.NoetChecklist.command(id === 'checkdone'); break;
       case 'ol': E('insertOrderedList'); break;
       case 'quote': this.block('BLOCKQUOTE'); break;
       case 'code': this.block('PRE'); break;
@@ -2605,12 +2640,29 @@ class Component extends DCLogic {
   }
   deleteNote(id) {
     if (id === CLIP_ID) return;   // the Clipboard is cleared (eyebrow Clear), never deleted
-    if (!this.state.notes.some(x => x.id === id)) return;
-    this.flushEditor();   // the reload below rewrites the DOM even when another note is deleted
-    const notes = this.state.notes.filter(x => x.id !== id);
-    const tabs = this.state.tabs.filter(t => t !== id);
-    const activeId = this.state.activeId === id ? (tabs[tabs.length - 1] || (notes[0] && notes[0].id) || null) : this.state.activeId;
-    this.setState({ notes, tabs, activeId, menu: null }, () => { this.loadEditor(true); this.persist(); });
+    return this.trashNotes([id]);
+  }
+  /* Deleted notes go to the Trash (noet-trash.js) and leave the library only once their copy is
+     stored. Anything typed while it was being written is copied again first. */
+  async trashNotes(ids) {
+    const set = {}; ids.forEach(id => { if (id !== CLIP_ID) set[id] = true; });
+    const pick = () => { this.flushEditor(); return this.state.notes.filter(n => set[n.id]); };
+    this.setState({ menu: null });
+    let doomed = pick(), kept;
+    if (!doomed.length) return;
+    try {
+      do { kept = doomed; await window.NoetTrash.put(kept); doomed = pick(); }
+      while (doomed.length !== kept.length || doomed.some((n, i) => n !== kept[i]));
+    } catch (e) {
+      console.error('noet: could not move to the Trash', e);
+      const X = window.__noetExtras;
+      if (X) X.UI.toast('Not deleted: it could not be moved to the Trash (' + (e && e.message || e) + ').', true, 10000);
+      return;
+    }
+    const notes = this.state.notes.filter(n => !set[n.id]);
+    const tabs = this.state.tabs.filter(t => !set[t]);
+    const activeId = set[this.state.activeId] ? (tabs[tabs.length - 1] || (notes[0] && notes[0].id) || null) : this.state.activeId;
+    this.setState({ notes, tabs, activeId }, () => { this.loadEditor(true); this.persist(); });
   }
   /* noet additions: + is ALWAYS a root folder — subfolders come from a folder's own ⋯ menu.
      The name input lives in the full sidebar, so every folder edit unfolds it first
@@ -2784,17 +2836,31 @@ class Component extends DCLogic {
       return out;
     };
     let md = '# ' + (note.title || 'Untitled') + '\n\n';
-    d.childNodes.forEach(n => {
+    const isList = (n) => n.tagName === 'UL' || n.tagName === 'OL';
+    const list = (el, depth) => {
+      let i = 0;
+      el.childNodes.forEach(c => {
+        if (isList(c)) { list(c, depth + 1); return; }   // indented by the editor: a list inside the list
+        if (c.tagName !== 'LI') return;
+        const own = c.cloneNode(true), inner = Array.from(own.children).filter(isList);
+        inner.forEach(x => x.remove());
+        const mark = el.tagName === 'OL' ? (++i) + '. ' : el.hasAttribute('data-checklist') ? '- [' + (c.getAttribute('data-check') === '1' ? 'x' : ' ') + '] ' : '- ';
+        md += '  '.repeat(depth) + mark + inline(own).replace(/\n+$/, '') + '\n';
+        inner.forEach(x => list(x, depth + 1));
+      });
+    };
+    const block = (n) => {
       if (n.nodeType === 3) { const t = n.textContent.trim(); if (t) md += t + '\n\n'; return; }
       const tag = n.tagName;
       if (/^H[1-6]$/.test(tag)) md += '#'.repeat(+tag[1] + 1) + ' ' + inline(n) + '\n\n';
-      else if (tag === 'UL') { n.querySelectorAll(':scope > li').forEach(li => { md += '- ' + inline(li) + '\n'; }); md += '\n'; }
-      else if (tag === 'OL') { n.querySelectorAll(':scope > li').forEach((li, i) => { md += (i + 1) + '. ' + inline(li) + '\n'; }); md += '\n'; }
+      else if (isList(n)) { list(n, 0); md += '\n'; }
+      else if ((tag === 'DIV' || tag === 'P') && n.querySelector('ul,ol')) n.childNodes.forEach(block);   // the browser wraps a new list in its line
       else if (tag === 'BLOCKQUOTE') md += inline(n).split('\n').map(l => '> ' + l).join('\n') + '\n\n';
       else if (tag === 'PRE') md += '```\n' + n.textContent.replace(/\n$/, '') + '\n```\n\n';
       else if (tag === 'HR') md += '---\n\n';
       else md += inline(n) + '\n\n';
-    });
+    };
+    d.childNodes.forEach(block);
     return md.replace(/\n{3,}/g, '\n\n');
   }
   fromMd(text, opts) {
@@ -2807,7 +2873,8 @@ class Component extends DCLogic {
     const inl = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>').replace(/==([^=]+)==/g, '<mark>$1</mark>')
       .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
-    const closeList = () => { if (list) { html += '</' + list + '>'; list = null; } };
+    let depth = 0;   // how far the open checklist is indented
+    const closeList = () => { if (list === 'check') { html += '</ul>'.repeat(depth + 1); list = null; depth = 0; } else if (list) { html += '</' + list + '>'; list = null; } };
     lines.forEach(raw => {
       const l = raw.trimEnd();
       if (l.trim().startsWith('```')) {
@@ -2818,7 +2885,16 @@ class Component extends DCLogic {
       if (fence) { buf.push(l); return; }
       if (!title && /^#\s+/.test(l)) { title = l.replace(/^#\s+/, ''); return; }
       let m;
-      if (m = /^(#{1,6})\s+(.*)$/.exec(l)) { closeList(); blanks = 0; const lv = demote ? Math.min(3, m[1].length + 1) : Math.min(3, Math.max(1, m[1].length - 1)); html += '<h' + lv + '>' + inl(m[2]) + '</h' + lv + '>'; }
+      if (m = /^(\s*)[-*]\s+\[([ xX])\](?:\s+(.*))?$/.exec(l)) {
+        blanks = 0;
+        const open = '<ul data-checklist="1">';
+        if (list !== 'check') { closeList(); html += open; list = 'check'; }
+        const to = Math.min(depth + 1, Math.floor(m[1].replace(/\t/g, '  ').length / 2));
+        html += to > depth ? open : '</ul>'.repeat(depth - to);
+        depth = to;
+        html += '<li data-check="' + (m[2] === ' ' ? '0' : '1') + '">' + (inl(m[3] || '') || '<br>') + '</li>';
+      }
+      else if (m = /^(#{1,6})\s+(.*)$/.exec(l)) { closeList(); blanks = 0; const lv = demote ? Math.min(3, m[1].length + 1) : Math.min(3, Math.max(1, m[1].length - 1)); html += '<h' + lv + '>' + inl(m[2]) + '</h' + lv + '>'; }
       else if (m = /^[-*]\s+(.*)$/.exec(l)) { blanks = 0; if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; } html += '<li>' + inl(m[1]) + '</li>'; }
       else if (m = /^\d+\.\s+(.*)$/.exec(l)) { blanks = 0; if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; } html += '<li>' + inl(m[1]) + '</li>'; }
       else if (m = /^>\s?(.*)$/.exec(l)) { closeList(); blanks = 0; html += '<blockquote>' + inl(m[1]) + '</blockquote>'; }
@@ -3098,7 +3174,13 @@ class Component extends DCLogic {
     if (e.lc === undefined) e.lc = this.textBlocks(e.html, Infinity).join(' ').toLowerCase();
     return e.lc;
   }
-  /* does the note match a (lowercased) query? Equal to searching title + ' ' + text, without
+  /* the note against a query (NoetAttSearch.query): null, or how it matched — in the title and
+     text, or with the help of an attached file's text (file search, noet-attsearch.js). */
+  searchHit(n, qy) {
+    const S = window.NoetAttSearch;
+    return S.match(qy, { has: w => this.matches(n, w) }, qy.files ? S.filesOf(n) : []);
+  }
+  /* does the title or text hold `q` (lowercased)? Equal to searching title + ' ' + text, without
      building that string for every note on every keystroke: a match lies in the text, or
      within the title plus the first q.length characters of the text. */
   matches(n, q) {
@@ -3263,14 +3345,7 @@ class Component extends DCLogic {
     const now = Date.now();
     this.setState({ notes: this.state.notes.map(n => set[n.id] ? Object.assign({}, n, { folder: folderId, updated: now }) : n), picked: [], menu: null }, () => this.persist());
   }
-  deleteNotes(ids) {
-    const set = {}; ids.forEach(id => { if (id !== CLIP_ID) set[id] = true; });
-    this.flushEditor();
-    const notes = this.state.notes.filter(n => !set[n.id]);
-    const tabs = this.state.tabs.filter(t => !set[t]);
-    const activeId = set[this.state.activeId] ? (tabs[tabs.length - 1] || (notes[0] && notes[0].id) || null) : this.state.activeId;
-    this.setState({ notes, tabs, activeId, picked: [], menu: null }, () => { this.loadEditor(true); this.persist(); });
-  }
+  deleteNotes(ids) { this.setState({ picked: [] }); return this.trashNotes(ids); }
   /* e on a focused row: archive (in the Archived view, unarchive) THAT row's note — it may or may
      not be the open one; toggleArchive handles both — and give the focus to the next row (the
      previous one when it was the last), so e can be pressed again and again. The row leaves the
@@ -3592,6 +3667,7 @@ class Component extends DCLogic {
           newsCardLine: 'Version ' + r.version + (date ? ', ' + date : '') + (parts.length ? ': ' + parts.join(', ') + '.' : '.') };
       })(),
       liveSub,
+      openAbout: () => window.NoetAbout && window.NoetAbout.open(), openReport: () => window.NoetReport && window.NoetReport.open(),
       n1Title: native ? 'This device' : desktop ? 'This computer' : 'This browser', n1Phone: native, n1Screen: !native,
       n1Main: led.main, n1Sub, n1Tone,
       n2Title, n2Sub, n2Tone, n2Link,
@@ -3606,7 +3682,9 @@ class Component extends DCLogic {
 
   renderVals() {
     const v = this.vars(), st = this.state, p = this.pal();
-    const q = st.query.trim().toLowerCase();
+    const S = window.NoetAttSearch, qy = S.query(st.query), q = qy.q, hits = new Map();
+    S.touch(st.notes);
+    if (qy.files) S.wantTexts();
     const scoped = (() => {
       // noet additions: selecting a folder shows its own notes plus all descendants'.
       // The ⇄ Clipboard is never a row: it is the pinned card above them (phase 5).
@@ -3616,8 +3694,10 @@ class Component extends DCLogic {
       while (grew) { grew = false; st.folders.forEach(f => { if (f.parent && set.includes(f.parent) && !set.includes(f.id)) { set.push(f.id); grew = true; } }); }
       return st.notes.filter(n => set.includes(n.folder) && !n.archived && n.id !== CLIP_ID);
     })();
-    const list = (q ? scoped.filter(n => this.matches(n, q)) : scoped)
-      .slice().sort((a, b) => st.sortDesc === false ? a.updated - b.updated : b.updated - a.updated);
+    // exact-phrase matches first; within each group the chosen sort
+    if (q) scoped.forEach(n => { const h = this.searchHit(n, qy); if (h) hits.set(n.id, h); });
+    const list = (q ? scoped.filter(n => hits.has(n.id)) : scoped)
+      .slice().sort((a, b) => (q ? hits.get(b.id).rank - hits.get(a.id).rank : 0) || (st.sortDesc === false ? a.updated - b.updated : b.updated - a.updated));
     const words = (() => { const a = this.active(); return a ? this.wordCount(a) : 0; })();
     // the text memo follows the library: forget notes that are gone
     if (this._text && this._text.size > st.notes.length + 50) { const live = new Set(st.notes.map(n => n.id)); this._text.forEach((v, k) => { if (!live.has(k)) this._text.delete(k); }); }
@@ -3782,7 +3862,7 @@ class Component extends DCLogic {
       }
       if (menu.mode === 'confirm') return [
         info('q', 'Delete “' + (n.title || 'Untitled') + '”?'),
-        info('q2', 'This cannot be undone.', 'mute'),
+        info('q2', 'You can restore it from the Trash.', 'mute'),
         it('yes', 'Yes, delete', 'del', () => this.deleteNote(n.id), { tone: 'err' }),
         it('no', 'Cancel', 'back', () => this.closeSheetMenu(true))
       ];
@@ -3806,7 +3886,7 @@ class Component extends DCLogic {
         const label = n + (n === 1 ? ' note' : ' notes');
         if (m.mode === 'confirm') {
           ctxLabel = 'Delete notes';
-          return [info('q', 'Delete ' + label + '?'), info('q2', 'This cannot be undone.', 'mute'),
+          return [info('q', 'Delete ' + label + '?'), info('q2', 'You can restore them from the Trash.', 'mute'),
             it('yes', 'Yes, delete', 'del', () => this.deleteNotes(ids), { tone: 'err' }), it('no', 'Cancel', 'back', close)];
         }
         if (m.mode === 'move') {
@@ -3950,12 +4030,13 @@ class Component extends DCLogic {
         // counted as the index lists them: the Clipboard is its pinned card, not a note row
         { key: 'all', name: 'All notes', isAll: true, count: st.notes.filter(n => !n.archived && n.id !== CLIP_ID).length },
         { key: 'recent', name: 'Recent', isRecent: true, count: st.notes.filter(n => !n.archived && n.id !== CLIP_ID && Date.now() - n.updated < 864e5 * 7).length },
-        { key: 'archived', name: 'Archived', isArchived: true, count: st.notes.filter(n => n.archived && n.id !== CLIP_ID).length }
+        { key: 'archived', name: 'Archived', isArchived: true, count: st.notes.filter(n => n.archived && n.id !== CLIP_ID).length },
+        { key: 'trash', name: 'Trash', isTrash: true, count: '' }   // opens its own sheet, it is not a view of the list
       ].map(s => Object.assign(s, {
         on: st.sel === s.key ? '1' : '0', cur: st.sel === s.key ? 'true' : 'false',
         aria: s.isAll ? s.name + ', ' + num(s.count) : s.name,
-        badge: compact(s.count), long: compact(s.count).length > 2 ? '1' : '0', count: num(s.count),   // a 3+ character badge sits under the icon, not in its corner
-        go: () => this.setState({ sel: s.key }, () => this.persist())
+        badge: s.isTrash ? '' : compact(s.count), long: compact(s.count).length > 2 ? '1' : '0', count: s.isTrash ? '' : num(s.count),   // a 3+ character badge sits under the icon, not in its corner
+        go: s.isTrash ? () => window.__noetDevsync && window.__noetDevsync.open('trash') : () => this.setState({ sel: s.key }, () => this.persist())
       })),
       folders: (() => {
         /* noet additions: folders render as a tree (optional parent field),
@@ -4072,9 +4153,9 @@ class Component extends DCLogic {
         list.forEach(n => {
           const key = dayKey(n.updated);
           if (!g || g.key !== key) { g = { key, day: label(key, n.updated), rows: [] }; groups.push(g); }
-          const ic = this.iconParts(n.icon), tag = rowTagOf(n.folder), snip = this.snippet(n), on = n.id === st.activeId;
+          const ic = this.iconParts(n.icon), tag = rowTagOf(n.folder), inFile = S.snippet(hits.get(n.id)), snip = inFile || this.snippet(n), on = n.id === st.activeId;
           g.rows.push({
-            key: n.id, title: noteName(n), tip: n.title || 'Untitled', snippet: snip || 'No additional text', blank: snip ? '0' : '1', tagOn: tag ? '1' : '0',
+            key: n.id, title: noteName(n), tip: n.title || 'Untitled', snippet: snip || 'No additional text', blank: snip ? '0' : '1', inFile: inFile ? '1' : '0', tagOn: tag ? '1' : '0',
             date: this.fmtDate(n.updated, today),
             iconText: ic.t, iconBg: ic.u ? "url('" + ic.u + "')" : '', hasIco: !!ic.u, hasEmoji: !!ic.t, star: !!n.favorite,
             hasTag: !!tag, tagLeaf: tag ? tag.leaf : '', tagUp: tag ? tag.up : '', hasUp: !!(tag && tag.up), tagTitle: tag ? tag.full : '', dot: tag ? tag.dot : 'transparent',
@@ -4088,6 +4169,8 @@ class Component extends DCLogic {
       pickAll: this.pickAll, pickArchive: this.pickArchive, pickMove: this.pickMove, pickDelete: this.pickDelete, pickClear: this.pickClear,
       rowOpen: this.rowOpen, rowKey: this.rowKey, rowMenu: this.rowMenu, rowDragStart: this.rowDragStart, rowDragEnd: this.rowDragEnd,
       empty: list.length === 0,
+      stillReading: !!q && S.pending() > 0,
+      stillReadingText: 'Still reading ' + S.pending() + (S.pending() === 1 ? ' file' : ' files'),
       emptyLine: q ? 'No notes match.' : st.sel === 'archived' ? 'Nothing archived.' : (byId[st.sel] ? 'No notes in this folder yet.' : 'No notes yet.'),
       emptySub: q ? 'Nothing in ' + viewName + ' contains “' + st.query.trim() + '”.' : st.sel === 'archived' ? 'Notes you archive are kept here.' : KBD('N') + ' starts one' + (byId[st.sel] ? ' here.' : '.'),
       emptyHasSub: !st.compact,
@@ -4108,7 +4191,7 @@ class Component extends DCLogic {
       pinShown: !!clipNote, pinOn: onClip ? '1' : '0', pinCur: onClip ? 'page' : undefined,
       stageRef: this.stageRef,
       // the card
-      clipCard: !!clipNote && st.sel !== 'archived' && (!q || this.matches(clipNote, q)),
+      clipCard: !!clipNote && st.sel !== 'archived' && (!q || !!this.searchHit(clipNote, qy)),
       clipOn: onClip ? '1' : '0', clipCur: onClip ? 'true' : undefined, clipTone: cst.tone,
       clipOpen: this.clipOpen, clipSetup: this.clipSetup, clipClear: this.clipClear,
       clipAria: 'Clipboard: ' + cline.text, clipTitle: onClip ? 'The Clipboard is open' : 'Open the Clipboard',

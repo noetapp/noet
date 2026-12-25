@@ -23,6 +23,8 @@ while read -r f flag; do
 done < "$LIST"
 # NOET_SYNC_CONFIG=<file> builds with that sync config; without it, source-app/sync-config.js (sync off)
 [ -z "${NOET_SYNC_CONFIG:-}" ] || cp "$NOET_SYNC_CONFIG" "$WWW/sync-config.js"
+# an official build (NOET_REPORT_* set) gets the report intake settings; any other sends nothing
+if [ -n "${NOET_REPORT_ENDPOINT:-}" ]; then node "$HERE/../scripts/report-config.mjs" "$WWW/noet-report-config.js"; fi
 
 # every <script src="./x.js"> in Notes.dc.html must be in the list (the VFILES trap)
 for s in $(grep -oE '<script src="\./[^"?]+"' "$WWW/Notes.dc.html" | sed -E 's/.*"\.\/([^"]+)"/\1/'); do

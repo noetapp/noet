@@ -105,6 +105,7 @@ async function rust(ctx) {
 const open = new Set();
 async function profile(engine, { picker, desktop } = {}) {
   const ctx = await pw[engine].launchPersistentContext(fs.mkdtempSync(path.join(TMP, 'profile-')), { viewport: { width: 1280, height: 820 }, serviceWorkers: 'block', acceptDownloads: true });
+  await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   open.add(ctx);
   const base = await origin();
   await ctx.route('**/*', (route) => (/^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(base) ? route.continue() : route.abort()));

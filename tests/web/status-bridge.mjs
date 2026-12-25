@@ -50,6 +50,7 @@ const check = (ok, what) => { ran++; console.log((ok ? 'PASS ' : 'FAIL ') + what
 const b = await webkit.launch();
 try {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx.addInitScript(() => { try { localStorage.setItem('noet.disclaimerSeen', '1'); } catch (e) { /* no storage */ } });   // the first-run disclaimer (tests/web/report.mjs covers it)
   const page = await ctx.newPage();
   await page.goto(origin + '/Notes.dc.html');
   for (let i = 0; i < 40; i++) { if (await page.evaluate(() => window.__noetPlatform.web.mode !== 'pending' && !!window.__noetApp && !!window.__noetExtras)) break; await page.waitForTimeout(250); }

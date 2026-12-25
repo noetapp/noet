@@ -10,9 +10,10 @@
 // Tauri re-serializes every .html at build time, which lowercases the attribute names in the
 // template support.js reads back.
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { reportConfigJs } from '../../scripts/report-config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC = path.join(ROOT, 'source-app');
@@ -69,4 +70,10 @@ for (const f of files) {
   const at = anchor.index + anchor[0].length;
   writeFileSync(to, html.slice(0, at) + '\n' + meta + html.slice(at));
 }
-console.log(`staged ${files.length} files -> ${DEST}`);
+/* Report intake: the NOET_REPORT_* variables, or, only when release.sh asks (NOET_REPORT_LOCAL=1, the
+   build may run on another machine), desktop/report-config.local.js. A file left over from an earlier
+   release is never picked up on its own. Neither: the app sends nothing. */
+const local = path.join(ROOT, 'desktop/report-config.local.js');
+const report = reportConfigJs(process.env) || (process.env.NOET_REPORT_LOCAL === '1' && existsSync(local) ? readFileSync(local, 'utf8') : null);
+if (report) writeFileSync(path.join(DEST, 'noet-report-config.js'), report);
+console.log(`staged ${files.length} files -> ${DEST}; report settings ${report ? 'on' : 'off'}`);

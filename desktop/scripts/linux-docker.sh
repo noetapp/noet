@@ -19,9 +19,10 @@ mkdir -p "$ROOT/desktop/dist"
   -v "noet-desktop-target-${BASE#*:}:/cache/target" -v noet-desktop-registry:/opt/cargo/registry \
   -v noet-desktop-xwin:/root/.cache \
   -e CARGO_TARGET_DIR=/cache/target -e OWNER="$(id -u):$(id -g)" -e KIND="${1:-}" \
+  -e NOET_REPORT_LOCAL="${NOET_REPORT_LOCAL:-}" \
   "$IMAGE" bash -euc '
     mkdir -p /build && cd /src
-    tar --exclude=desktop/src-tauri/target --exclude=desktop/dist --exclude=desktop/node_modules -cf - source-app desktop | tar -xf - -C /build
+    tar --exclude=desktop/src-tauri/target --exclude=desktop/dist --exclude=desktop/node_modules -cf - source-app desktop scripts/report-config.mjs | tar -xf - -C /build
     /build/desktop/scripts/build.sh $KIND
     cp /build/desktop/dist/* /out/
     chown "$OWNER" /out/*'

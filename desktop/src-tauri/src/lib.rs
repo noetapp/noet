@@ -3,6 +3,7 @@ mod db;
 mod files;
 mod links;
 mod quit;
+mod speech;
 mod windows;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -62,7 +63,10 @@ pub fn run() {
             ai::ai_pick,
             ai::ai_http,
             ai::ai_key_status,
-            ai::ai_key_set
+            ai::ai_key_set,
+            ai::ai_transcribe,
+            speech::speech_status,
+            speech::speech_run
         ])
         .on_window_event(quit::on_window_event);
     #[cfg(target_os = "macos")]

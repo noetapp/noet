@@ -166,6 +166,7 @@ async function refresh(force) {
 // ---------- conversion ----------
 function html2text(html) {
   return String(html || '')
+    .replace(/<li\b[^>]*\bdata-check="([01])"[^>]*>(\s*<br\s*\/?>)?/gi, (m, done) => (done === '1' ? '- [x] ' : '- [ ] '))
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(div|p|h[1-6]|li|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
@@ -184,7 +185,7 @@ function md2html(md) {
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
-  const closeList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+  const closeList = () => { if (list) { out.push(list === 'check' ? '</ul>' : '</' + list + '>'); list = null; } };
   for (const raw of lines) {
     const l = raw.trimEnd();
     if (l.trim().startsWith('```')) {
@@ -198,6 +199,9 @@ function md2html(md) {
       closeList();
       const lv = Math.min(3, Math.max(2, m[1].length)); // h1 renders enormous in noet
       out.push('<h' + lv + '>' + inline(m[2]) + '</h' + lv + '>');
+    } else if (m = /^\s*[-*]\s+\[([ xX])\](?:\s+(.*))?$/.exec(l)) {
+      if (list !== 'check') { closeList(); out.push('<ul data-checklist="1">'); list = 'check'; }
+      out.push('<li data-check="' + (m[1] === ' ' ? '0' : '1') + '">' + (inline(m[2] || '') || '<br>') + '</li>');
     } else if (m = /^[-*]\s+(.*)$/.exec(l)) {
       if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
       out.push('<li>' + inline(m[1]) + '</li>');

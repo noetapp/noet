@@ -8,7 +8,9 @@
 //! - The claude command reads any file named `@path` in its input, even with tools off, and note
 //!   text is untrusted. Every `@` is swapped before sending and back in the reply, and the CLI is
 //!   also told to attach nothing and to read nothing.
-//! - The API key is write-only for the page: it is saved together with the provider's origin, and
+//! - `ai_transcribe` posts a recording only to an address ending `/audio/transcriptions`, follows
+//!   no redirects, and asks before the first recording goes to any host that is not this computer.
+//! - API keys are write-only for the page: each is saved together with its provider's origin, and
 //!   only this file attaches it, only to that origin.
 
 use std::collections::BTreeMap;
@@ -23,6 +25,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 const RUN_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_PROMPT: usize = 400_000;
 const MAX_REPLY: u64 = 4_000_000;
+/* a recording posted as it is (25 MB) or one ten-minute WAV part (19 MB), with room to spare */
+const MAX_AUDIO: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
@@ -328,9 +332,23 @@ pub fn key_for<'a>(stored: Option<&'a Stored>, url: &url::Url) -> Option<&'a str
     stored.filter(|s| !s.key.is_empty() && s.origin == url.origin().ascii_serialization()).map(|s| s.key.as_str())
 }
 
+/// The address if recordings may be posted to it, and whether it is this computer.
+pub fn transcribe_endpoint(raw: &str) -> Result<(url::Url, bool), String> {
+    let refused = || "that address is not a transcription endpoint".to_string();
+    let url = url::Url::parse(raw).map_err(|_| refused())?;
+    let host = url.host_str().ok_or_else(refused)?;
+    let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let scheme = url.scheme() == "https" || (url.scheme() == "http" && local);
+    if !scheme || !url.path().ends_with("/audio/transcriptions") || !url.username().is_empty() || url.password().is_some() {
+        return Err(refused());
+    }
+    Ok((url, local))
+}
+
 /// The origin a key saved for this configured address is bound to.
 pub fn key_origin(raw: &str) -> Result<String, String> {
-    Ok(endpoint("POST", raw)?.0.origin().ascii_serialization())
+    let url = transcribe_endpoint(raw).or_else(|_| endpoint("POST", raw))?.0;
+    Ok(url.origin().ascii_serialization())
 }
 
 #[derive(serde::Serialize)]
@@ -366,6 +384,10 @@ pub fn send(
         Some(b) => request.send_string(b),
         None => request.call(),
     };
+    reply(url, result)
+}
+
+fn reply(url: &url::Url, result: Result<ureq::Response, ureq::Error>) -> Result<Reply, String> {
     let response = match result {
         Ok(r) | Err(ureq::Error::Status(_, r)) => r,
         Err(e) => return Err(format!("Couldn't reach {}: {e}", url.host_str().unwrap_or("the server"))),
@@ -388,13 +410,27 @@ pub fn approval_message(origin: &str, with_key: bool) -> String {
 fn approve(app: &AppHandle, url: &url::Url, with_key: bool) -> Result<(), String> {
     let origin = url.origin().ascii_serialization();
     let grant = if with_key { format!("{origin} +key") } else { origin.clone() };
+    allow(app, &origin, grant, approval_message(&origin, with_key))
+}
+
+pub fn audio_approval_message(origin: &str, with_key: bool) -> String {
+    let key = if with_key { " Your saved API key is sent with them." } else { "" };
+    format!("Send recordings to {origin} to make transcripts?{key}")
+}
+
+/// What was allowed for notes is not allowed for recordings: they have a grant of their own.
+pub fn audio_grant(origin: &str, with_key: bool) -> String {
+    format!("{origin} +audio{}", if with_key { " +key" } else { "" })
+}
+
+fn allow(app: &AppHandle, origin: &str, grant: String, message: String) -> Result<(), String> {
     let mut s = settings(app);
     if s.hosts.contains(&grant) {
         return Ok(());
     }
     let yes = app
         .dialog()
-        .message(approval_message(&origin, with_key))
+        .message(message)
         .title("noet")
         .buttons(MessageDialogButtons::OkCancelCustom("Allow".into(), "Don't allow".into()))
         .blocking_show();
@@ -428,14 +464,93 @@ pub async fn ai_http(
     .await
 }
 
+/* ---- recordings to a transcription service ---- */
+
+/// The multipart form the service takes: the model, then the file. Nothing from the page can add a
+/// header or a field: names with quotes or line breaks are refused.
+pub fn form(boundary: &str, model: &str, name: &str, mime: &str, audio: &[u8]) -> Result<Vec<u8>, String> {
+    let plain = |s: &str| !s.is_empty() && s.len() <= 300 && !s.chars().any(|c| c.is_control() || c == '"' || c == '\\');
+    let media = (mime.starts_with("audio/") || mime.starts_with("video/") || mime == "application/octet-stream") && !mime.contains(' ');
+    if !plain(model) || !plain(name) || !plain(mime) || !media {
+        return Err("the recording's name, type or model is not usable".into());
+    }
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(audio);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    Ok(body)
+}
+
+pub fn send_audio(url: &url::Url, key: Option<&str>, boundary: &str, body: &[u8], timeout: Duration) -> Result<Reply, String> {
+    // no redirects: a reply must not move the recording or the key to another address
+    let agent = ureq::AgentBuilder::new().redirects(0).timeout(timeout).build();
+    let mut request = agent.post(url.as_str()).set("Content-Type", &format!("multipart/form-data; boundary={boundary}"));
+    if let Some(key) = key {
+        request = request.set("Authorization", &format!("Bearer {key}"));
+    }
+    reply(url, request.send_bytes(body))
+}
+
+/// The recording is the raw body; `url`, `model`, `name` and `type` come percent-encoded in headers.
+#[tauri::command]
+pub async fn ai_transcribe(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Reply, String> {
+    let tauri::ipc::InvokeBody::Raw(audio) = request.body() else {
+        return Err("no recording".into());
+    };
+    if audio.len() > MAX_AUDIO {
+        return Err("the recording is too large to send".into());
+    }
+    let header = |name: &str| {
+        let raw = request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+        percent_encoding::percent_decode_str(raw).decode_utf8().map(|s| s.into_owned()).map_err(|e| e.to_string())
+    };
+    let (url, model, name, mime) = (header("url")?, header("model")?, header("name")?, header("type")?);
+    let audio = audio.clone();
+    blocking(move || {
+        let (url, local) = transcribe_endpoint(&url)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let boundary = format!("noet-{now:x}-{}", std::process::id());
+        let body = form(&boundary, &model, &name, &mime, &audio)?;
+        // the transcription key, else the cleanup key when it was saved for this same origin
+        let own = stored_in(TRANSCRIBE_SLOT).unwrap_or_default();
+        let cleanup = stored().unwrap_or_default();
+        let key = key_for(own.as_ref(), &url).or_else(|| key_for(cleanup.as_ref(), &url));
+        if !local {
+            let origin = url.origin().ascii_serialization();
+            allow(&app, &origin, audio_grant(&origin, key.is_some()), audio_approval_message(&origin, key.is_some()))?;
+        }
+        send_audio(&url, key, &boundary, &body, Duration::from_secs(if local { 1800 } else { 600 }))
+    })
+    .await
+}
+
 /* ---- the API key: the system keychain, never the database or a backup ---- */
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("online.noet.desktop", "ai-api-key").map_err(|e| e.to_string())
+const CLEANUP_SLOT: &str = "ai-api-key";
+const TRANSCRIBE_SLOT: &str = "ai-transcribe-key";
+
+/// The page picks one of two keychain items, never a name of its own.
+pub fn slot(name: Option<&str>) -> Result<&'static str, String> {
+    match name {
+        None => Ok(CLEANUP_SLOT),
+        Some("transcribe") => Ok(TRANSCRIBE_SLOT),
+        Some(_) => Err("no such key".into()),
+    }
+}
+
+fn entry(slot: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("online.noet.desktop", slot).map_err(|e| e.to_string())
 }
 
 fn stored() -> Result<Option<Stored>, String> {
-    match entry()?.get_password() {
+    stored_in(CLEANUP_SLOT)
+}
+
+fn stored_in(slot: &str) -> Result<Option<Stored>, String> {
+    match entry(slot)?.get_password() {
         Ok(text) => Ok(serde_json::from_str(&text).ok()),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(e.to_string()),
@@ -449,15 +564,17 @@ pub struct KeyStatus {
 }
 
 #[tauri::command]
-pub async fn ai_key_status() -> Result<KeyStatus, String> {
-    blocking(|| Ok(KeyStatus { origin: stored()?.map(|s| s.origin) })).await
+pub async fn ai_key_status(slot: Option<String>) -> Result<KeyStatus, String> {
+    let slot = self::slot(slot.as_deref())?;
+    blocking(move || Ok(KeyStatus { origin: stored_in(slot)?.map(|s| s.origin) })).await
 }
 
 /// Save a key for the provider at `url`; an empty key forgets the saved one.
 #[tauri::command]
-pub async fn ai_key_set(key: String, url: String) -> Result<KeyStatus, String> {
+pub async fn ai_key_set(key: String, url: String, slot: Option<String>) -> Result<KeyStatus, String> {
+    let slot = self::slot(slot.as_deref())?;
     blocking(move || {
-        let entry = entry()?;
+        let entry = entry(slot)?;
         if key.is_empty() {
             return match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(KeyStatus { origin: None }),
@@ -695,5 +812,65 @@ mod tests {
         assert!(seen.join().unwrap().contains("Authorization: Bearer k1\r\n"));
         assert!(approval_message("https://x.example", true).contains("your saved API key"));
         assert!(!approval_message("https://x.example", false).contains("API key"));
+    }
+
+    #[test]
+    fn recordings_go_only_to_transcription_addresses() {
+        for (u, local) in [
+            ("http://localhost:8000/v1/audio/transcriptions", true),
+            ("https://models.example.com/v1/audio/transcriptions", false),
+        ] {
+            assert_eq!(transcribe_endpoint(u).map(|e| e.1), Ok(local), "{u}");
+        }
+        for u in [
+            "http://example.com/v1/audio/transcriptions",
+            "http://192.168.1.20:8000/v1/audio/transcriptions",
+            "https://example.com/upload",
+            "https://example.com/v1/audio/transcriptions/x",
+            "https://example.com/upload?p=/audio/transcriptions",
+            "https://u:p@example.com/v1/audio/transcriptions",
+            "file:///tmp/audio/transcriptions",
+        ] {
+            assert!(transcribe_endpoint(u).is_err(), "{u}");
+        }
+        assert_eq!(slot(None), Ok("ai-api-key"));
+        assert_eq!(slot(Some("transcribe")), Ok("ai-transcribe-key"));
+        assert!(slot(Some("ai-api-key")).is_err());
+        assert!(audio_grant("https://x.example", false) != "https://x.example" && !audio_grant("https://x.example", false).ends_with("+key"));
+        assert!(audio_approval_message("https://x.example", false).starts_with("Send recordings to https://x.example"));
+    }
+
+    #[test]
+    fn the_form_cannot_be_forged_and_no_redirect_is_followed() {
+        for (model, name, mime) in [
+            ("m\r\nX: y", "a.m4a", "audio/mp4"),
+            ("m", "a\".m4a", "audio/mp4"),
+            ("m", "a.m4a", "text/html"),
+            ("", "a.m4a", "audio/mp4"),
+        ] {
+            assert!(form("b", model, name, mime, b"x").is_err(), "{model:?} {name:?} {mime:?}");
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !got.ends_with(b"--b--\r\n") {
+                let n = s.read(&mut buf).unwrap();
+                assert!(n > 0, "closed early");
+                got.extend_from_slice(&buf[..n]);
+            }
+            let _ = s.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        let url = url::Url::parse(&format!("http://127.0.0.1:{port}/v1/audio/transcriptions")).unwrap();
+        let body = form("b", "whisper-1", "talk one.m4a", "audio/mp4", b"SOUND").unwrap();
+        let out = send_audio(&url, Some("k1"), "b", &body, Duration::from_secs(5));
+        assert!(out.err().unwrap().contains("redirected"));
+        let seen = seen.join().unwrap();
+        assert!(seen.contains("Authorization: Bearer k1\r\n"));
+        assert!(seen.contains("name=\"model\"\r\n\r\nwhisper-1\r\n"));
+        assert!(seen.contains("filename=\"talk one.m4a\"\r\nContent-Type: audio/mp4\r\n\r\nSOUND"));
     }
 }
