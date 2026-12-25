@@ -25,7 +25,7 @@ const RELAY = 'https://relay.noet.online';
    as #user_email= and, once the buyer confirms it, hands it to Paddle as custom_data.email (host/site/checkout.html). */
 const CHECKOUT_URL = '';
 const PLANS_URL = 'https://noet.online/plans.html';
-const SCHEMA = { collections: { notes: { fork: ['html'], editRevives: true, titleField: 'title' }, folders: {}, atts: { editRevives: true }, devices: {}, clip: {} } };
+const SCHEMA = { collections: { notes: { fork: ['html'], editRevives: true, titleField: 'title' }, folders: {}, atts: { editRevives: true }, devices: {}, clip: {}, echoes: {} } };
 /* field -> value when unset */
 const FIELDS = {
   notes: { title: '', html: '', folder: null, updated: 0, archived: false, icon: null, favorite: false, fontSize: null },
@@ -41,16 +41,38 @@ const defaults = () => {
 };
 const readCfg = () => { try { return JSON.parse(localStorage.getItem(CFG) || 'null'); } catch (e) { return null; } };
 const writeCfg = (c) => { if (c) localStorage.setItem(CFG, JSON.stringify(c)); else localStorage.removeItem(CFG); };
-const cloudOn = () => { try { return localStorage.getItem('noet.cloud.on') === '1'; } catch (e) { return false; } };
+/* 'on' | 'off' | 'unknown' (the phone, still finding out). The web marks account sync '1'. The phone
+   also runs it with no flag once signed in, so there a session that is slow, expired or unreadable is
+   not "off": the account pinned to this library (kv user_id, written at first sign-in) says so until
+   an explicit sign-out or pause ('' in the flag). */
+let pinned;   // undefined = not read yet
+function account() {
+  const C = (window.__noetExtras || {}).Cloud, P = window.__noetPlatform;
+  if (C && C.on()) return 'on';
+  let flag = null;
+  try { flag = localStorage.getItem('noet.cloud.on'); } catch (e) {}
+  if (flag === '1') return 'on';
+  if (!(P && P.native) || flag === '') return 'off';
+  if (C && C.session) return 'on';
+  if (!C || (C.native && !C.authSettled) || pinned === undefined) return 'unknown';
+  return pinned ? 'on' : 'off';
+}
+async function readPin() {
+  const P = window.__noetPlatform;
+  if (!(P && P.native)) return;
+  try { const r = await P.store.query('SELECT v FROM kv WHERE k=?', ['user_id']); pinned = (r[0] && r[0].v) || ''; }
+  catch (e) { console.warn('noet-devsync: the account could not be read', e); }   // stays unknown
+}
 const platform = () => window.__noetPlatform;
 const extras = () => window.__noetExtras;
 /* why this copy cannot offer it; '' = it can */
 function unavailable() {
   const P = platform();
   if (!ds || !window.indexedDB || !navigator.locks || !window.crypto || !crypto.subtle) return 'This browser cannot run sync.';
-  if (P && P.native) return 'Not in this app yet.';
   if (syncConfig().profile || syncConfig().workCopy) return 'Not available in this copy.';
-  if (cloudOn()) return 'This library already syncs with your noet account, so it cannot also use device sync.';
+  const a = account();
+  if (a === 'on') return 'This library already syncs with your noet account, so it cannot also use device sync.';
+  if (a === 'unknown') return 'Still checking your noet account. Try again in a moment.';
   return '';
 }
 function deviceGuess() {
@@ -174,6 +196,27 @@ function mergeClipText(n, p, shadow, ops) {
 
 /* Three-way merge of the app's notes/folders against devsync's state. Pure but for `p` and `shadow`,
    which the caller commits together. Returns the app's next notes and folders, and the ops to write. */
+/* The engine makes a "(conflict · …)" copy of any note written on two devices apart, even when both
+   say the same: joining a library this device already holds (turned off and on again, or restored
+   from a backup) would copy every note. Such a copy, with no files, is dropped, but only while this
+   device holds the note itself with that very text, so dropping it can lose nothing (which is also
+   why it is not counted by the mass-delete guard: every one has its note right here). Delete only:
+   two devices editing it at once would fork the copy too. `echoes` records what was dropped, so the
+   Trash leaves out those and nothing else. */
+const ECHO = / \(conflict · [A-Za-z0-9_-]+ · \d{4}-\d\d-\d\d \d\d:\d\d\)$/;
+const echoSig = (v) => hash([v.title, v.html]);
+/* `held`: the notes of this library as this merge leaves them, each already agreed (shadowed) */
+function echoCopy(p, id, v, held) {
+  const base = v.title.replace(ECHO, '');
+  if (base === v.title) return false;
+  if (Object.values((has(p.state.colls, 'atts') && p.state.colls.atts) || {}).some((r) => ds.isVisible(r) && viewOf('atts', r).note === id)) return false;
+  return held.some((n) => { if (String(n.id) === id) return false; const f = fieldsOf('notes', n); return (f.title || 'Untitled') === base && f.html === v.html; });
+}
+/* the mark of a copy this library dropped, and it still says what it said then */
+function droppedEcho(p, id, v) {
+  const m = recOf(p, 'echoes', id);
+  return !!m && ds.isVisible(m) && ds.recordValues(m).sig === echoSig(v);
+}
 function merge(state, p, shadow, label) {
   const ops = [], touched = new Set(), newAtts = [];
   let changed = false, noteDeletes = 0, noteCount = Object.keys(shadow.notes || {}).length;
@@ -187,6 +230,9 @@ function merge(state, p, shadow, label) {
       const o = apps.get(id), rec = recOf(p, coll, id), s = has(S, id) ? S[id] : undefined;
       const alive = !!rec && ds.isVisible(rec);
       const a = o && fieldsOf(coll, o), e = alive ? viewOf(coll, rec) : undefined;
+      /* alive again (restored by an older app): it is an ordinary note from here on */
+      const mark = coll === 'notes' && alive ? recOf(p, 'echoes', id) : undefined;
+      let unmark = !!mark && ds.isVisible(mark);
       if (coll === 'atts') {
         /* an attachment follows its note: with the note gone here, it is neither deleted nor added */
         const parent = a ? a.note : rec ? viewOf(coll, rec).note : '';
@@ -228,12 +274,16 @@ function merge(state, p, shadow, label) {
       } else if (alive) {
         /* absent here, but its note changed since the two last agreed: that move is news, not a delete */
         if (s && !(coll === 'atts' && s.note !== hash(e.note))) { ops.push({ type: 'delete', coll, id }); delete S[id]; if (coll === 'notes') noteDeletes++; }
-        else {
+        else if (coll === 'notes' && echoCopy(p, id, e, [...apps.keys()].filter((k) => has(S, k) && !gone.has(k)).map((k) => next.get(k)))) {
+          ops.push({ type: 'delete', coll, id }, { type: 'create', coll: 'echoes', id, fields: { sig: echoSig(e) } });
+          unmark = false;
+        } else {
           const obj = { id };
           for (const [f, v] of Object.entries(e)) setField(obj, f, v);
           added.push(obj); S[id] = shadowOf(e); touched.add(coll === 'atts' ? e.note : id); changed = true;
         }
       } else delete S[id];
+      if (unmark) ops.push({ type: 'delete', coll: 'echoes', id });
     }
     if (added.length) changed = true;
     return list.filter((o) => !gone.has(String(o.id))).map((o) => next.get(String(o.id))).concat(added);
@@ -369,6 +419,34 @@ function markLocal(attId) {
   app.setState({ notes: app.state.notes.slice() }, () => { app.persist(); X.Attach.hydrateInline(); });
 }
 
+/* The phone's attachment bytes, given up by the app's notes, go only once devsync's state agrees:
+   it can be ahead of the app (a record that arrived and is not applied yet). Kept in devsync's
+   database until then; losing that list leaves a file behind, never takes one. */
+async function dropLater(meta) {
+  await txLock(async () => {
+    const list = JSON.parse((await get('drops')) || '[]');
+    if (!list.some((m) => m.id === meta.id)) await putAll({ drops: JSON.stringify(list.concat([{ id: meta.id, name: meta.name }])) });
+  });
+  schedule();
+}
+async function sweep() {
+  await txLock(async () => {
+    const list = JSON.parse((await get('drops')) || '[]');
+    if (!list.length) return;
+    const p = await store.load(), app = appReady(), M = window.NoetMirror;
+    if (!p || !app || !M || !M.on) return;
+    p.state = ds.reviveState(p.state);
+    const keep = [];
+    for (const m of list) {
+      if (app.state.notes.some((n) => (n.attachments || []).some((x) => x.id === m.id))) continue;   // listed again
+      const rec = recOf(p, 'atts', m.id);
+      if ((rec && ds.isVisible(rec)) || (await window.NoetTrash.holds(m.id).catch(() => true))) keep.push(m);
+      else await M.removeLocal(m).catch((e) => { console.warn('noet-devsync: attachment not removed', e); keep.push(m); });
+    }
+    if (keep.length !== list.length) await putAll({ drops: JSON.stringify(keep) });
+  });
+}
+
 /* ---------- the engine ---------- */
 let engine = null, starting = null, timer = null, running = Promise.resolve();
 const st = { error: '', full: '', gone: false, offline: false, massDelete: 0, tooLarge: new Set(), bigFiles: new Set(), syncedAt: 0 };
@@ -477,7 +555,7 @@ function schedule(ms) {
 function reconcile() { return (running = running.then(reconcileNow).catch((e) => { console.error('noet-devsync:', e); st.error = String((e && e.message) || e); refresh(); })); }
 async function reconcileNow() {
   const e = engine, cfg = readCfg();
-  if (!e || !cfg || cloudOn() || !appReady()) return;
+  if (!e || !cfg || account() !== 'off' || !appReady()) return;
   let wrote = false, atts = [], dropped = [];
   await txLock(async () => {
     const p = await store.load();
@@ -529,6 +607,7 @@ async function reconcileNow() {
     toQueue.delete(id);
   }
   if (wrote) e.notifyLocalWrite();
+  await sweep();
   refresh();
 }
 
@@ -645,6 +724,7 @@ async function syncTrash({ settle = true } = {}) {
     if (ds.isVisible(rec)) continue;
     const v = viewOf('notes', rec);
     if (!v.title && !v.html) { if (engine) out.emptied.set(id, v.updated); continue; }
+    if (droppedEcho(p, id, v)) continue;
     const n = { id };
     for (const [f, x] of Object.entries(v)) setField(n, f, x);
     n.attachments = files.get(id) || [];
@@ -716,7 +796,7 @@ async function status() {
   const full = plan ? refusal(st.full || st.error, plan) : '';
   let line, tone = 'busy';
   if (st.massDelete) { line = 'Paused: ' + st.massDelete + ' notes disappeared from this device.'; tone = 'err'; }
-  else if (cloudOn()) { line = 'Paused: this library now syncs with your noet account.'; tone = 'err'; }
+  else if (account() === 'on') { line = 'Paused: this library now syncs with your noet account.'; tone = 'err'; }
   else if (st.gone) { line = 'The key was changed on another device. Enter the new code.'; tone = 'err'; }
   else if (st.error === 'gate') { line = 'Sign in again with your email.'; tone = 'err'; }
   else if (st.error === 'device_limit') { line = 'This library already has ' + (plan && plan.maxDevices ? plan.maxDevices + ' devices, the most it can have.' : 'as many devices as it allows.'); tone = 'err'; }
@@ -971,10 +1051,16 @@ function planBlock(plan, btn) {
 
 /* ---------- wiring ---------- */
 function boot() {
-  if (!readCfg()) return;
+  if (!readCfg()) {
+    /* nothing to start, but the screens ask about the account */
+    const P = window.__noetPlatform;
+    if (P && P.native && P.ready) P.ready.then(readPin);
+    return;
+  }
   let tries = 0;
   const wait = setInterval(() => {
-    if (appReady() && extras()) { clearInterval(wait); start().catch((e) => { console.error('noet-devsync:', e); st.error = String(e.message || e); }); }
+    if (appReady() && extras() && pinned === undefined) readPin();
+    if (appReady() && extras() && account() !== 'unknown') { clearInterval(wait); start().catch((e) => { console.error('noet-devsync:', e); st.error = String(e.message || e); }); }
     else if (++tries > 600) clearInterval(wait);
   }, 100);
 }
@@ -989,6 +1075,7 @@ window.__noetDevsync = {
   open, close, unavailable, status, code, inspect, join, createLibrary, turnOff, changeKey, trash, restore, deleteForever, syncTrash, forget, settle, ownerOf,
   enabled: () => !!readCfg(),
   summary,
+  dropLater,
   onPersist: () => schedule(),
   syncNow: async () => { await start(); await reconcile(); if (engine) await engine.kick(); await reconcile(); },
   merge   // test hook

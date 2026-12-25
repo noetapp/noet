@@ -27,7 +27,7 @@ try { pw = require('playwright'); fs.accessSync(RELAY_PHP); }
 catch (e) { console.error('harness: ' + e.message); process.exit(2); }
 
 const OLD_RELEASE = 'a3290d7';   // noet 2026.12.24.3
-const EXPECTED_CHECKS = 36;   // hard-coded on purpose
+const EXPECTED_CHECKS = 37;   // hard-coded on purpose
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'noet-devsync-'));
 const SECRET = crypto.randomBytes(16).toString('hex');   // this run's own
 const expect = (cond, what) => { if (!cond) throw new Error(what); };
@@ -824,6 +824,41 @@ try {
     same((await joinAs(theirs))[0], ['/theirs', null], 'another path on the same host does not');
     const shown = await A.page.evaluate(async (c) => window.__noetDevsync.inspect(c).then((x) => [x.host, x.custom]), await encode(RELAY + '/elsewhere'));
     same(shown, [RELAY.slice(7) + '/elsewhere', true], 'the usual host under another path is named in full and warned about');
+  });
+  await check('turning sync off and joining the same library again copies no note, and keeps a real difference', async () => {
+    const own = await startRelay('echo');
+    const D = await device('echoD', engines[0], { relayUrl: own.url }), E = await device('echoE', engines[1], { relayUrl: own.url });
+    await addNote(D, 'n5001', 'Same', '<div>same on both</div>');
+    await addNote(D, 'n5002', 'Changed', '<div>first text</div>');
+    await D.page.evaluate(async () => { const S = window.__noetDevsync; S.open(); });
+    await D.page.click('[data-dv=on]');
+    await D.page.fill('[data-dv=email]', 'echo@example.com');
+    await D.page.click('[data-dv=send]');
+    await D.page.fill('[data-dv=pin]', '123456');
+    await D.page.click('[data-dv=verify]');
+    const c = await D.page.textContent('[data-dv=thecode]');
+    const join = () => E.page.evaluate(async (c) => { const S = window.__noetDevsync, to = await S.inspect(c); await S.join(c, '', { confirmHost: to.host }); }, c);
+    await join();
+    await until([D, E], 'E holds what D holds', async () => (await library(E)).some((n) => n[0] === 'Changed') && converged([D, E]));
+    const before = await library(D);
+    await E.page.evaluate(() => window.__noetDevsync.turnOff());
+    await editNote(E, 'n5002', { html: '<div>changed while apart</div>' });
+    await join();
+    await until([D, E], 'joined again', async () => (await converged([D, E])) && (await library(D)).some((n) => /conflict/.test(n[0])));
+    for (let i = 0; i < 4; i++) { for (const d of [D, E]) await d.page.evaluate(() => window.__noetDevsync.syncNow()); await sleep(700); }
+    const after = await library(D);
+    same(after.map((n) => n[0].replace(/ \(conflict .*\)$/, ' (conflict)')).sort(), before.map((n) => n[0]).concat(['Changed (conflict)']).sort(), 'one copy, only of the note that differs');
+    same(after.filter((n) => /^Changed/.test(n[0])).map((n) => n[1]).sort(), ['<div>changed while apart</div>', '<div>first text</div>'], 'both texts are kept');
+    same((await D.page.evaluate(async () => (await window.__noetDevsync.trash()).map((n) => n.title))), [], 'nothing went to the Trash');
+    /* a deleted note that was never dropped as a copy stays listed, even once its text matches */
+    const mine = 'Same (conflict · mine · 2026-01-01 00:00)';
+    await addNote(D, 'n5003', mine, '<div>later the same</div>');
+    await until([D, E], 'the look-alike arrives', async () => (await library(E)).some((n) => n[0] === mine) && converged([D, E]));
+    await D.page.evaluate(() => window.__noetApp.deleteNote('n5003'));
+    await until([D, E], 'its delete arrives', async () => !(await library(E)).some((n) => n[0] === mine));
+    await editNote(D, 'n5001', { html: '<div>later the same</div>' });
+    await until([D, E], 'the text arrives', async () => (await library(E)).some((n) => n[0] === 'Same' && n[1] === '<div>later the same</div>') && converged([D, E]));
+    for (const d of [E, D]) same(await d.page.evaluate(async () => (await window.__noetDevsync.trash()).map((n) => n.title)), [mine], d.label + ': the Trash lists it');
   });
   if (errors.length) { failed = true; console.log('FAIL page errors\n  ' + errors.join('\n  ')); }
 } catch (e) {

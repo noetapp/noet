@@ -311,7 +311,8 @@
       }
     });
     client.auth.onAuthStateChange((ev, s) => core.onAuthEvent(ev, s));
-    core.load();
+    /* until the stored session has been read, the account is neither in nor out (device sync asks) */
+    core.load().finally(() => { Cloud.authSettled = true; });
     const oauth = (o) => P.oauth(o);
     return {
       core, client, storage, storageKey,

@@ -857,6 +857,12 @@ const Attach = {
      the folder copy stays the human-visible backup (storage plan §2.4) */
   canStore() { return FS.status === 'ok' || !!idbStore(); },
   async writeLocal(id, name, file) {
+    // iOS: bytes live in the app's attachment store, not IndexedDB or a folder
+    const M = mirror();
+    if (M) {
+      try { return await M.addLocal({ id, name }, file); }
+      catch (e) { console.error('noet: attachment not stored on this phone', e); return false; }
+    }
     let ok = false;
     const st = idbStore();
     if (st) {
@@ -874,6 +880,7 @@ const Attach = {
     return ok;
   },
   async readLocal(meta) {
+    if (mirror()) return mirror().read(meta);
     const key = meta.id + '__' + meta.name;
     const st = durableStore();
     if (st && st.attGet) {
@@ -904,6 +911,9 @@ const Attach = {
     await this.removeLocal(a);
   },
   async removeLocal(a) {
+    // iOS: account sync keeps the mirror's own 7-day grace. With device sync there is no such pass,
+    // and noet-devsync removes the file once its own state agrees
+    if (mirror()) { const D = window.__noetDevsync; if (D && D.enabled()) await D.dropLater(a).catch((e) => console.error('noet: attachment kept on this phone', e)); return; }
     const key = a.id + '__' + a.name;
     try { const dir = await FS.dir('files', false); if (dir) await dir.removeEntry(key); } catch (e) {}
     const st = idbStore();

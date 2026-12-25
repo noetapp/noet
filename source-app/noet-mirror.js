@@ -341,6 +341,28 @@ const M = {
     return true;
   },
 
+  /* the bytes of an attachment on this phone as a File, or null */
+  async read(a) {
+    if (!this.on) return null;
+    await this.start();
+    const u = this.urlFor(a);
+    if (!u) return null;
+    try {
+      const r = await fetch(u);
+      return r.ok ? new File([await r.blob()], nameOf(a), { type: (a && a.type) || '' }) : null;
+    } catch (e) { return null; }
+  },
+
+  /* its file and row go now (no grace): for a caller that has checked nothing lists it */
+  async removeLocal(a) {
+    const f = this.fileOf(a), s = this.store();
+    if (!this.on || !f) return;
+    await this.start();
+    await T.remove({ files: [f] });
+    this.done.delete(f);
+    if (s) await s.execSet([{ statement: 'DELETE FROM att_local WHERE file=?', values: [f] }]);
+  },
+
   /* engine step 2 on iOS: phone-only originals still referenced -> chunked PUT */
   async uploadPending() {
     const C = this.cloud(), s = this.store();

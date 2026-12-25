@@ -13,4 +13,7 @@ TEAM_ID=<your team> scripts/build-ios.sh device        # a signed build; add --i
 `scripts/stage-web.sh` copies the files in `source-app/bundle-files.txt` into `www/`. The app uses
 `source-app/sync-config.js` (sync off) unless `NOET_SYNC_CONFIG=<file>` names another one.
 
+Device sync works as on the desktop: Settings, then Sync with my other devices. Turn it on, or join with the
+code (scan the square or paste it). iOS does not run the app in the background, so it catches up when you open it.
+
 Set your own bundle identifier in Xcode before signing.
