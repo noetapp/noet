@@ -4,11 +4,12 @@
  *   node tests/web/devsync.mjs                 exit 0 = PASS, 1 = a check FAILED, 2 = harness
  *   ENGINES=chromium,webkit,chromium (default)  engine of device A, B, C
  *   DEVSYNC_REPO=… (another relay than the vendored one)  PLAYWRIGHT_FROM=…  APP_DIR=…
+ *   OLD_APP_DIR=… (the released app for the mixed-version check; default: source-app at OLD_RELEASE, from git)
  *
  * Only the emailed code is stood in (the test server mints the same token pin-lib.php would), and
  * device C's camera is a canvas showing device A's QR square. */
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -25,7 +26,8 @@ let pw;
 try { pw = require('playwright'); fs.accessSync(RELAY_PHP); }
 catch (e) { console.error('harness: ' + e.message); process.exit(2); }
 
-const EXPECTED_CHECKS = 30;   // hard-coded on purpose
+const OLD_RELEASE = 'a3290d7';   // noet 2026.12.24.3
+const EXPECTED_CHECKS = 36;   // hard-coded on purpose
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'noet-devsync-'));
 const SECRET = crypto.randomBytes(16).toString('hex');   // this run's own
 const expect = (cond, what) => { if (!cond) throw new Error(what); };
@@ -52,8 +54,27 @@ const RELAY = main.url, DATA = main.data;
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const mails = [];
-const serve = (devsync) => (req, res) => {
+/* the legacy clipboard relay (host/clipboard.php's actions), one shared mailbox */
+const box = { meta: null, atts: new Map() };
+function clipboardPhp(req, res) {
+  const q = new URL(req.url, 'http://x').searchParams, action = q.get('action'), id = q.get('id');
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    let out = { ok: true };
+    if (action === 'meta' && req.method === 'PUT') box.meta = JSON.parse(body);
+    else if (action === 'meta') out = box.meta ? { ok: true, meta: box.meta } : { ok: true, empty: true };
+    else if (action === 'att' && req.method === 'PUT') box.atts.set(id, body);
+    else if (action === 'att' && req.method === 'DELETE') box.atts.delete(id);
+    else if (action === 'att') out = { ok: true, data: box.atts.get(id) };
+    else if (action === 'clear') { box.meta = null; box.atts.clear(); }
+    res.writeHead(200, { 'content-type': TYPES['.json'] });
+    res.end(JSON.stringify(out));
+  });
+}
+const serve = (devsync, APP) => (req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p === '/clipboard.php') return clipboardPhp(req, res);
   /* stands in for the AI endpoint cleanup calls: a reply that keeps the note's words */
   if (p === '/v1/chat/completions') {
     req.resume();
@@ -87,8 +108,8 @@ const serve = (devsync) => (req, res) => {
   res.end(fs.readFileSync(f));
 };
 const servers = [], browsers = [], errors = [];
-async function device(label, engine, devsync = { relayUrl: RELAY }) {
-  const s = http.createServer(serve(devsync));
+async function device(label, engine, devsync = { relayUrl: RELAY }, app = APP) {
+  const s = http.createServer(serve(devsync, app));
   servers.push(s);
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
   /* a persistent profile: Playwright's throwaway WebKit context cannot put a Blob in IndexedDB */
@@ -605,6 +626,143 @@ try {
     same(await inTrash(J), ['Trash kept'], 'still there with sync off');
     await J.page.evaluate(() => window.NoetTrash.restore('n4003'));
     same((await titled(J, 'Trash kept'))?.[2], [['k.txt', 'kept bytes']], 'restored with its file');
+  });
+
+  /* ---------- the pinned ⇄ Clipboard ---------- */
+  let P, Q, pairCode = '';
+  /* [its text, its files with their bytes, how many Clipboards, how many other notes named like one] */
+  const clip = (d) => d.page.evaluate(async () => {
+    const notes = window.__noetApp.state.notes, mine = notes.filter((n) => n.id === 'clipboard');
+    const files = [];
+    for (const a of (mine[0] && mine[0].attachments) || []) {
+      const f = await window.__noetExtras.Attach.readLocal(a);
+      files.push([a.name, f ? await f.text() : null]);
+    }
+    files.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const t = document.createElement('div');
+    t.innerHTML = (mine[0] && mine[0].html) || '';
+    return [t.textContent, files, mine.length, notes.filter((n) => n.id !== 'clipboard' && /clipboard/i.test(n.id + n.title)).length];
+  });
+  const openClip = async (d) => {
+    await d.page.waitForFunction(() => window.__noetApp.state.notes.some((n) => n.id === 'clipboard'));
+    await d.page.evaluate(() => { window.__noetDevsync.close(); window.__noetApp.openNote('clipboard'); });
+    await d.page.waitForFunction(() => document.getElementById('ed')?.dataset.tkNote === 'clipboard');
+  };
+  /* real typing: it replaces the Clipboard's text */
+  const typeClip = async (d, text) => {
+    await openClip(d);
+    await d.page.evaluate(() => { const ed = document.getElementById('ed'); ed.focus(); const r = document.createRange(); r.selectNodeContents(ed); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+    await d.page.keyboard.press('Backspace');
+    if (text) await d.page.keyboard.type(text);
+    await settle();
+  };
+  const attachClip = async (d, name, bytes) => {
+    await openClip(d);
+    await d.page.evaluate(([name, bytes]) => window.__noetExtras.attachFiles([new File([bytes], name, { type: 'text/plain' })]), [name, bytes]);
+    await settle();
+  };
+  const clipsAre = async (devices, text, files, what) => {
+    const want = JSON.stringify([text, files, 1, 0]);
+    let got = [];
+    await until(devices, what, async () => {
+      got = [];
+      for (const d of devices) got.push(JSON.stringify(await clip(d)));
+      return got.every((g) => g === want);
+    }, 30000).catch((e) => { throw new Error(e.message + '\n    got  ' + got.join(' | ') + '\n    want ' + want); });
+  };
+  const rounds = async (devices) => { for (let i = 0; i < 3; i++) for (const d of devices) await d.page.evaluate(() => window.__noetDevsync.syncNow()); };
+  const paired = async (d, c) => { await d.page.evaluate(([c, host]) => window.__noetDevsync.join(c, '', { confirmHost: host }), [c, new URL(RELAY).host]); };
+
+  await check('the Clipboard and its file reach a device that pairs, and its untouched Clipboard wipes nothing', async () => {
+    P = await device('P', engines[0]); Q = await device('Q', engines[1]);
+    await typeClip(P, 'copied on P');
+    await attachClip(P, 'p.txt', 'file from P');
+    await signUp(P, 'clip@example.com');
+    pairCode = await P.page.textContent('[data-dv=thecode]');
+    same((await clip(Q)).slice(0, 2), ['', []], 'Q starts empty');
+    await paired(Q, pairCode);
+    await clipsAre([P, Q], 'copied on P', [['p.txt', 'file from P']], 'P to Q');
+    await rounds([P, Q]);
+    await clipsAre([P, Q], 'copied on P', [['p.txt', 'file from P']], 'and it stays');
+  });
+
+  await check('text and a file typed on the second device reach the first, with no second Clipboard', async () => {
+    await typeClip(Q, 'typed on Q');
+    await attachClip(Q, 'q.txt', 'file from Q');
+    await clipsAre([P, Q], 'typed on Q', [['p.txt', 'file from P'], ['q.txt', 'file from Q']], 'Q to P');
+    await openClip(P);
+    await P.page.waitForFunction(() => document.getElementById('ed').textContent === 'typed on Q');
+    await until([P, Q], 'the card', async () => (await P.page.textContent('.tk-clipcard .dk-clipword')) === 'Syncs with your devices', 30000);
+    same(await P.page.locator('.tk-clipcard .dk-clipfix').count(), 0, 'nothing to set up');
+  });
+
+  await check('edited on both while offline, the later text wins everywhere and nothing forks', async () => {
+    await P.ctx.setOffline(true); await Q.ctx.setOffline(true);
+    await typeClip(P, 'earlier, on P');
+    await typeClip(Q, 'later, on Q');
+    await P.ctx.setOffline(false); await Q.ctx.setOffline(false);
+    const files = [['p.txt', 'file from P'], ['q.txt', 'file from Q']];
+    await clipsAre([P, Q], 'later, on Q', files, 'the later one');
+    await rounds([P, Q]);
+    await clipsAre([P, Q], 'later, on Q', files, 'and it stays');
+  });
+
+  await check('Clear empties it on the other device, file bytes too, and it is never deleted or in a Trash', async () => {
+    await openClip(P);
+    const meta = await Q.page.evaluate(() => window.__noetApp.state.notes.find((n) => n.id === 'clipboard').attachments[0]);
+    await P.page.evaluate(() => window.__noetExtras.Attach.clearAll());
+    await clipsAre([P, Q], '', [], 'cleared on both');
+    await until([P, Q], 'the bytes are gone from Q', async () => (await Q.page.evaluate(async (m) => !(await window.__noetExtras.Attach.readLocal(m)), meta)), 20000);
+    for (const d of [P, Q]) same(await d.page.evaluate(() => window.NoetTrash.list().then((l) => l.map((i) => i.id))), [], d.label + ': Trash');
+    await typeClip(Q, 'after the clear');
+    await clipsAre([P, Q], 'after the clear', [], 'and it still works');
+  });
+
+  await check('a device that typed and erased before pairing, or lost its Clipboard since, wipes nothing', async () => {
+    const R = await device('R', 'chromium');
+    await typeClip(R, 'x');
+    await typeClip(R, '');
+    await attachClip(P, 'keep.txt', 'kept bytes');
+    await clipsAre([P, Q], 'after the clear', [['keep.txt', 'kept bytes']], 'set up');
+    await paired(R, pairCode);
+    await clipsAre([P, Q, R], 'after the clear', [['keep.txt', 'kept bytes']], 'R receives it');
+    /* what a reseeded store holds: a blank Clipboard, never touched */
+    await R.page.evaluate(() => new Promise((done) => {
+      const app = window.__noetApp;
+      app.setState({ notes: app.state.notes.map((n) => (n.id === 'clipboard' ? { id: n.id, title: n.title, html: '', folder: null, updated: 0, attachments: [] } : n)) }, () => { app._loaded = null; app.loadEditor(true); app.persist(); done(); });
+    }));
+    await settle();
+    await rounds([R, P, Q]);
+    await clipsAre([P, Q, R], 'after the clear', [['keep.txt', 'kept bytes']], 'nothing lost, R has it again');
+    await R.page.evaluate(() => window.__noetDevsync.turnOff());
+  });
+
+  await check('beside the clipboard relay: an old envelope there does not replace newer text, and a relay-only copy still gets through', async () => {
+    const relayOn = async (d) => {
+      await d.page.evaluate(() => localStorage.setItem('noet.sync.cfg', JSON.stringify({ token: 't', pass: 'passphrase for this run' })));
+      await d.page.reload();
+      await d.page.waitForFunction(() => window.__noetApp && window.__noetApp.booted && window.__noetExtras?.status().clip.state === 'ok', null, { timeout: 30000 });
+    };
+    await relayOn(P);
+    await typeClip(P, 'sent through the relay');
+    for (let i = 0; i < 100 && !box.meta; i++) await sleep(200);
+    expect(box.meta, 'P pushed to the relay');
+    const old = JSON.stringify(box.meta);
+    await clipsAre([P, Q], 'sent through the relay', [['keep.txt', 'kept bytes']], 'and device sync carries it too');
+    await typeClip(Q, 'newer, by device sync');
+    await clipsAre([P, Q], 'newer, by device sync', [['keep.txt', 'kept bytes']], 'Q to P');
+    await relayOn(P);   // a new session pulls whatever the relay still holds
+    await sleep(2000);
+    await rounds([P, Q]);
+    await clipsAre([P, Q], 'newer, by device sync', [['keep.txt', 'kept bytes']], 'the old envelope is ignored');
+    same(JSON.stringify(box.meta), old, 'and nothing was pushed back by itself');
+    const W = await device('W', 'chromium');
+    await relayOn(W);
+    await typeClip(W, 'from a relay-only copy');
+    await until([P, Q], 'W reaches Q through P', async () => (await clip(Q))[0] === 'from a relay-only copy' && (await clip(P))[0] === 'from a relay-only copy', 40000);
+    await P.page.evaluate(() => localStorage.removeItem('noet.sync.cfg'));
+    await P.page.reload();
+    await P.page.waitForFunction(() => window.__noetApp && window.__noetApp.booted && window.__noetExtras, null, { timeout: 30000 });
   });
 
   /* a server someone else runs: it records what it is sent */

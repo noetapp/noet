@@ -3677,13 +3677,18 @@ const CHECKS = [
     t.expect(w.tray === 'Paste it here.' && !/pick it up there|show up on your other machines/.test(w.trayAll), 'the tray does not promise the other machines ("' + w.trayAll + '")');
     t.expect(w.gutter === 'Saved', 'the gutter gives the note\'s own save state, not a sync state (' + w.gutter + ')');
     t.expect(!/Synced|Encrypted|syncs between your machines|pick it up there/.test(w.claims), 'nothing on the card, the eyebrow, the tray or the gutter claims sync or encryption: "' + w.claims + '"');
-    /* the card's "Set up" and the eyebrow's "Set up sync" both open the sync panel */
+    /* the card's "Set up" and the eyebrow's "Set up sync" both open device sync, which needs no token */
     for (const sel of ['.tk-clipcard .dk-clipfix', '.dk-eyebrow .dk-cliplink']) {
       await t.click(page, sel);
-      await t.waitFor(page, () => { const p = document.getElementById('__x-panel'); return !!p && !!document.getElementById('__x-tok') && /Clipboard sync/.test(p.textContent); }, null, sel + ' to open the Clipboard sync panel');
-      await page.keyboard.press('Escape');
-      await t.waitFor(page, () => !document.getElementById('__x-panel'), null, 'Esc to close the panel');
+      await t.waitFor(page, () => { const p = document.getElementById('__dv'); return !!p && !!p.querySelector('[data-dv=on]') && !document.getElementById('__x-tok'); }, null, sel + ' to open device sync');
+      await t.click(page, '#__dv button:has-text("Not now")', 'Not now');
+      await t.waitFor(page, () => !document.getElementById('__dv'), null, 'device sync to close');
     }
+    /* the clipboard relay's own fields stay reachable (Settings), and point to device sync */
+    await page.evaluate(() => window.__noetExtras.openPanel('sync'));
+    await t.click(page, '#__x-sdev', 'the panel\'s Device sync…');
+    await t.waitFor(page, () => !!document.querySelector('#__dv [data-dv=on]') && !document.getElementById('__x-panel'), null, 'the panel to hand over to device sync');
+    await t.click(page, '#__dv button:has-text("Not now")', 'Not now');
     t.expect((await page.evaluate(() => window.__noetApp.state.activeId)) === 'clipboard', 'the card\'s Set up did not open the note under it');
     /* with another note open the card still says so */
     await t.click(page, '.tk-listitem[data-tk-id="d1"]');
@@ -4421,15 +4426,15 @@ const CHECKS = [
       t.expect(['__x-aiproxykey', '__x-aikey', '__x-aitest', '__x-bravekey', '__x-bravetest'].every((i) => g.ids.includes(i)), 'ai: its fields and tests are all there (' + g.ids.join(',') + ')');
       await t.click(page, '#__x-panel button.x', 'the panel\'s × button');
       await t.waitFor(page, () => !document.getElementById('__x-panel'), null, 'the × to close the AI panel');
-      /* Clipboard sync: the Clipboard card's Set up, closed by a click on the scrim */
-      await t.click(page, '.tk-clipcard .dk-clipfix', 'the Clipboard card\'s Set up');
+      /* Clipboard sync: the relay's panel, closed by a click on the scrim */
+      await page.evaluate(() => window.__noetExtras.openPanel('sync'));
       await settled();
       g = await paint('sync');
       t.expect(['__x-tok', '__x-pass', '__x-stest', '__x-sclear', '__x-cstat', '__x-csign'].every((i) => g.ids.includes(i)), 'sync: token, passphrase, tests and the cloud lines are there (' + g.ids.join(',') + ')');
       await page.mouse.click(8, 8);
       await t.waitFor(page, () => !document.getElementById('__x-panel'), null, 'a click on the scrim to close the sync panel');
       /* a text drag that starts in a field and ends on the scrim does NOT close it */
-      await t.click(page, '.tk-clipcard .dk-clipfix', 'the Clipboard card\'s Set up');
+      await page.evaluate(() => window.__noetExtras.openPanel('sync'));
       await settled();
       const f = await t.box(page, '#__x-tok', 'the token field');
       await page.mouse.move(f.x + 20, f.y + f.height / 2); await page.mouse.down(); await page.mouse.move(6, 6, { steps: 6 }); await page.mouse.up();
@@ -4576,7 +4581,7 @@ const CHECKS = [
       await page.keyboard.press('Escape');
       await t.click(page, '.dk-morebtn', 'More'); await t.click(page, page.locator('.dk-menu .dk-mitem').filter({ hasText: 'Attachments…' }).first(), 'Attachments…');
       await settle('#__x-panel .card'); await walk('attachments panel', '#__x-panel .card'); await page.keyboard.press('Escape');
-      await t.click(page, '.tk-clipcard .dk-clipfix', 'the card\'s Set up'); await settle('#__x-panel .card'); await walk('sync panel', '#__x-panel .card'); await page.keyboard.press('Escape');
+      await page.evaluate(() => window.__noetExtras.openPanel('sync')); await settle('#__x-panel .card'); await walk('sync panel', '#__x-panel .card'); await page.keyboard.press('Escape');
       await openSettings(t, page); await walk('Settings', '.dk-set');
       await t.click(page, '.dk-node-folder .dk-setlink', 'Attachments & backups…'); await settle('#__x-panel .card'); await walk('storage panel', '#__x-panel .card');
       await page.keyboard.press('Escape'); await page.keyboard.press('Escape');

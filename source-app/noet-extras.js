@@ -502,6 +502,9 @@ const NativeDocs = {
 
 /* =============== clipboard sync =============== */
 
+/* device sync (noet-devsync.js) carries the Clipboard too; this relay may run beside it */
+const deviceSync = () => { const D = window.__noetDevsync; return !!(D && D.summary && D.summary().on); };
+
 /* state: 'off' (no token + passphrase on this copy) | 'connecting' (configured, the relay has not
    answered yet) | 'ok' | 'err' (errMsg says why). pending: an edit is waiting for its push (the
    1.5s debounce and the PUT) — the Clipboard card says "Syncing…", never "Synced", meanwhile.
@@ -649,8 +652,23 @@ const Sync = {
       UI.render(); return;
     }
     const app = window.__noetApp;
-    const s = await readStateFull();   // v1z machines keep truth compressed — the v1-only read here silently DROPPED every update (2026-09-15 home incident)
+    let s = await readStateFull();   // v1z machines keep truth compressed — the v1-only read here silently DROPPED every update (2026-09-15 home incident)
     if (!s) { console.warn('noet clipboard: local state not ready yet — will retry next poll'); return; }   // markers NOT advanced: 8s poll retries instead of poisoning the session
+    /* beside device sync the app's state is the newer one (storage lags it), and an envelope older
+       than the Clipboard here must not take its place: device sync would pass that on to every device */
+    const paired = deviceSync() && !!(app && app.state && app.booted);
+    if (paired) {
+      if (app.flushEditor) app.flushEditor();
+      s = Object.assign({}, s, { folders: app.state.folders, notes: app.state.notes.map((x) => (x.id === CLIP_ID ? Object.assign({}, x) : x)) });
+      const here = s.notes.find((x) => x.id === CLIP_ID);
+      if (here && Number(meta.updated || 0) < (here.updated || 0)) {
+        this.clearTs = Math.max(this.clearTs, Number(meta.clear || 0));
+        this.lastDecrypted = Math.max(this.lastDecrypted, meta.updated || 0);
+        this.lastSeen = Number(m.updated);
+        this.state = 'ok'; UI.render();
+        return;
+      }
+    }
     // CLEAR BEATS CONTENT: a push carrying an older clear-mark than one we have
     // seen was made by a machine that hasn't pulled the newest Clear yet — its
     // content predates that Clear and must NOT resurrect anything (2026-09-15:
@@ -691,7 +709,7 @@ const Sync = {
     clip.title = '⇄ Clipboard';
     clip.attachments = (meta.atts || []).map((a) => Object.assign({}, a, { local: !!(byId[a.id] && byId[a.id].local) }));
     clip.remoteUpdated = meta.updated;
-    clip.updated = Date.now();
+    clip.updated = paired ? meta.updated : Date.now();   // paired: when it was written, to compare with the other devices'
     if (idx >= 0) notes[idx] = clip; else notes = [clip].concat(notes);
     // persisted write with the compressed fallback AWAITED — on failure we return
     // WITHOUT advancing the seen markers so the next poll retries (self-healing)
@@ -708,7 +726,10 @@ const Sync = {
     this.lastSeen = Number(m.updated);
     if (app && app.state && app.setState) {
       const wasActive = app.state.activeId === CLIP_ID;
-      app.setState({ notes: notes.slice() }, () => {
+      /* paired: only the Clipboard is replaced, so a change device sync applied meanwhile stays */
+      const next = !paired ? notes.slice() : app.state.notes.some((x) => x.id === CLIP_ID) ? app.state.notes.map((x) => (x.id === CLIP_ID ? clip : x)) : [clip].concat(app.state.notes);
+      app.setState({ notes: next }, () => {
+        if (paired && app.persist) app.persist();
         if (wasActive) { app._loaded = null; app.loadEditor(true); }
       });
     }
@@ -970,7 +991,7 @@ const Attach = {
     }
     UI.render();
     // "everywhere" only when the relay is set up: with no relay the Clear stays on this device
-    UI.toast(isClip ? (Sync.on() ? 'Cleared everywhere — text and all files removed.' : 'Clipboard cleared — text and all files removed.') : 'Note cleared.');
+    UI.toast(isClip ? (Sync.on() ? 'Cleared everywhere — text and all files removed.' : deviceSync() ? 'Clipboard cleared, here and on your paired devices.' : 'Clipboard cleared — text and all files removed.') : 'Note cleared.');
   },
   async remove(meta) {
     const app = window.__noetApp;
@@ -2465,6 +2486,13 @@ const UI = {
         '<div class="row"><button class="b p" id="__x-stest">Test connection</button><button class="b" id="__x-sclear">Clear remote clipboard</button></div>' +
         '<div class="st" id="__x-sstat"></div>' +
         '<div class="hint">The relay stores only ciphertext; items expire after 48h. Files arriving on another machine are temporary — “keep” stores a permanent copy there.</div>');
+      const D = window.__noetDevsync;
+      if (D && (D.enabled() || !D.unavailable())) {
+        /* this copy can sync the Clipboard with no token: say so, without making the sheet taller */
+        card.querySelector('#__x-stest').parentNode.insertAdjacentHTML('beforeend', '<button class="b" id="__x-sdev">Device sync…</button>');
+        card.querySelector('#__x-sdev').onclick = () => { UI.closePanel(); D.open(); };
+        card.querySelector('.hint').textContent = 'Only for a clipboard relay you run: device sync needs no token. The relay stores ciphertext for 48h; “keep” saves a file for good.';
+      }
       card.querySelector('#__x-tok').value = Sync.cfg.token;
       card.querySelector('#__x-pass').value = Sync.cfg.pass;
       card.querySelector('#__x-stest').onclick = async () => {
@@ -2807,7 +2835,7 @@ const UI = {
           if (img) row.dataset.img = '1';
           row.setAttribute('role', 'button');
           row.tabIndex = 0;
-          const relayCopy = !a.local;
+          const relayCopy = !a.local && !(active.id === CLIP_ID && !Sync.on() && deviceSync());
           row.innerHTML = (img ? '<span class="th" aria-hidden="true"></span>'
               : '<span class="ai"' + (relayCopy ? ' data-relay="1"' : '') + ' title="' + (relayCopy ? 'A temporary copy from the clipboard relay' : 'Kept in this note') + '">' + (relayCopy ? XI.relay : XI.clip) + '</span>') +
             '<span class="nm"></span><span class="sz"></span>' +
@@ -4510,6 +4538,7 @@ const Status = {
         msg: (Sync.state === 'err' ? Sync.errMsg : Sync.msg) || '',
         updated: (clipNote && Number(clipNote.updated)) || 0
       },
+      devsync: window.__noetDevsync && window.__noetDevsync.summary ? window.__noetDevsync.summary() : { on: false },
       folder: { status: FS.status, mode: FS.mode, native: !!(P && P.native) }
     };
   },

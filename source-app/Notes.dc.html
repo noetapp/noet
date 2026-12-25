@@ -3203,12 +3203,20 @@ class Component extends DCLogic {
      it says so, and offers the setup (the sync panel). */
   clipStatus(n, cloudCopy) {
     const X = window.__noetExtras;
-    let c = null;
-    try { c = X && X.status ? X.status().clip : null; } catch (e) { c = null; }
+    let c = null, d = null;
+    try { const s = X && X.status ? X.status() : null; c = s && s.clip; d = s && s.devsync; } catch (e) { c = null; }
     c = c || { on: false, state: 'off', pending: false, msg: '' };
+    // no relay of its own, device sync on: the Clipboard travels with the notes
+    if (!c.on && d && d.on) {
+      const card = { on: true, devices: true, title: d.line || 'Connecting to your devices' };
+      if (d.tone === 'err') return Object.assign(card, { tone: 'err', text: 'Sync error — ' + d.line, act: 'Details', actTitle: 'Open device sync' });
+      if (!d.line) return Object.assign(card, { tone: 'busy', text: 'Connecting…' });
+      if (!d.others) return Object.assign(card, { tone: 'busy', text: 'No other device yet', act: 'Add device', actTitle: 'Open device sync to add a device' });
+      return Object.assign(card, d.tone === 'ok' ? { tone: 'ok', text: 'Syncs with your devices' } : { tone: 'busy', text: 'Waiting to sync' });
+    }
     // no relay. On a cloud copy the Clipboard still travels with the notes (the engine syncs it,
     // last writer wins), so "stays here" is said only on a local copy
-    if (!c.on) return { on: false, tone: 'off', text: 'Not set up', act: 'Set up', actTitle: 'Set up Clipboard sync',
+    if (!c.on) return { on: false, tone: 'off', text: 'Not set up', act: 'Set up', actTitle: this.deviceSync() ? 'Set up device sync' : 'Set up Clipboard sync',
       title: cloudCopy ? 'The Clipboard relay is not set up: the Clipboard syncs with your notes through ' + this.syncHost() + ' only' : 'Clipboard sync is not set up on this device: the Clipboard stays here' };
     if (c.state === 'err') {
       const why = c.msg || 'no answer';
@@ -3237,7 +3245,15 @@ class Component extends DCLogic {
     return { text: 'No additional text', blank: true };
   }
   clipOpen = () => this.openNote(CLIP_ID);
-  clipSetup = e => { if (e) e.stopPropagation(); const X = window.__noetExtras; if (X) X.openPanel('sync'); };
+  /* device sync, where this copy can have it (what a new user can finish); null elsewhere */
+  deviceSync() { const D = window.__noetDevsync; return D && (D.enabled() || !D.unavailable()) ? D : null; }
+  /* "Set up" and "Details": the clipboard relay's panel where one is configured, else device sync */
+  clipSetup = e => {
+    if (e) e.stopPropagation();
+    const X = window.__noetExtras, D = this.deviceSync();
+    if (!X) return;
+    if (D && !(X.status && X.status().clip.on)) D.open(); else X.openPanel('sync');
+  };
   /* Clear: the text and every file, on this device and (with the relay set up) everywhere —
      Attach.clearAll, as the retired chip did: at once, unconfirmed (2026-09-15) */
   clipClear = () => { const X = window.__noetExtras; if (X && this.state.activeId === CLIP_ID) X.Attach.clearAll(); };
@@ -3589,7 +3605,7 @@ class Component extends DCLogic {
     else if (paired) { n3Sub = 'Device sync is on: your notes travel between your paired devices, encrypted'; n3Tone = 'ok'; }
     else if (clip.on && clip.state === 'err') { n3Sub = 'Clipboard sync error — ' + (clip.msg || 'no answer'); n3Tone = 'err'; }
     else if (clip.on) { n3Sub = 'Only the Clipboard note travels, and it’s encrypted'; }
-    else { n3Sub = cloud.signedIn ? 'Signed in, but sync is off here: nothing travels yet' : 'Nothing travels yet. Set up the Clipboard to pass text and files between machines'; n3Tone = 'off'; }
+    else { n3Sub = cloud.signedIn ? 'Signed in, but sync is off here: nothing travels yet' : this.deviceSync() ? 'Nothing travels yet. Turn on device sync to share your notes and Clipboard between devices' : 'Nothing travels yet. Set up the Clipboard to pass text and files between machines'; n3Tone = 'off'; }
     const liveFoot = native
       ? 'Notes live on this device and stay available with no connection; dated backups are kept in the Files app. Export a zip now and then as well.'
       : desktop && copy !== 'cloud'
@@ -3830,7 +3846,7 @@ class Component extends DCLogic {
          folder, and is cleared, never deleted); its relay settings instead */
       if (menu.mode === 'more' && n.id === CLIP_ID) return [
         it('atts', 'Attachments…', 'atts', toPanel(() => { const X = window.__noetExtras; if (X) X.openPanel('atts'); })),
-        it('sync', 'Clipboard sync…', 'sync', toPanel(() => { const X = window.__noetExtras; if (X) X.openPanel('sync'); })),
+        it('sync', 'Clipboard sync…', 'sync', toPanel(() => this.clipSetup())),
         sep('s2'),
         it('export', 'Export as .md', 'export', done(() => this.dl(new Blob([this.toMd(n)], { type: 'text/markdown' }), this.slug(n.title) + '.md')))
       ];
@@ -4201,7 +4217,7 @@ class Component extends DCLogic {
       // its sheet
       clipOpenFlag: onClip ? '1' : '0', trayOn: onClip && !clipFiles ? '1' : '0',
       isClip: onClip, notClip: !onClip, popOn: !onClip && this.popOutOk(), xPopOut: this.xPopOut,
-      clipLockText: cst.on ? 'Encrypted · syncs between your machines' : clipHost ? 'No relay — syncs with your notes through ' + clipHost : 'Not set up — stays on this device',
+      clipLockText: cst.devices ? 'Encrypted · syncs with your devices' : cst.on ? 'Encrypted · syncs between your machines' : clipHost ? 'No relay — syncs with your notes through ' + clipHost : 'Not set up — stays on this device',
       attachTitle: onClip ? 'Attach a file to the Clipboard' : 'Attach files to this note (images are added as attachments)',
       clearTitle: cst.on ? 'Clear the Clipboard everywhere: its text and every file, at once' : 'Clear the Clipboard: its text and every file, at once',
       trayTitle: cst.on ? 'Paste it here, pick it up there.' : 'Paste it here.',

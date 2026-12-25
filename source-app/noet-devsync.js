@@ -25,12 +25,13 @@ const RELAY = 'https://relay.noet.online';
    as #user_email= and, once the buyer confirms it, hands it to Paddle as custom_data.email (host/site/checkout.html). */
 const CHECKOUT_URL = '';
 const PLANS_URL = 'https://noet.online/plans.html';
-const SCHEMA = { collections: { notes: { fork: ['html'], editRevives: true, titleField: 'title' }, folders: {}, atts: { editRevives: true }, devices: {} } };
+const SCHEMA = { collections: { notes: { fork: ['html'], editRevives: true, titleField: 'title' }, folders: {}, atts: { editRevives: true }, devices: {}, clip: {} } };
 /* field -> value when unset */
 const FIELDS = {
   notes: { title: '', html: '', folder: null, updated: 0, archived: false, icon: null, favorite: false, fontSize: null },
   folders: { name: '', parent: null, favorite: false },
-  atts: { note: '', name: 'file', type: '', size: 0, added: 0 }
+  atts: { note: '', name: 'file', type: '', size: 0, added: 0 },
+  clip: { html: '', updated: 0 }
 };
 
 const syncConfig = () => window.__NOET_SYNC_CONFIG || {};
@@ -119,6 +120,58 @@ const recOf = (p, coll, id) => (has(p.state.colls, coll) && has(p.state.colls[co
 const viewOf = (coll, rec) => fieldsOf(coll, ds.recordValues(rec, SCHEMA.collections[coll]));
 const shadowOf = (fields) => Object.fromEntries(Object.entries(fields).map(([f, v]) => [f, hash(v)]));
 
+/* The pinned Clipboard's text travels in its own collection, never as a note record: a released app
+   keeps the Clipboard out of its note list, so it would take such a record for a second Clipboard
+   and then delete it. A collection it does not know it only stores. Its files are ordinary `atts`
+   records of note 'clipboard', which a released app leaves alone (it has no such note to sync).
+   Each device writes only its own record, and the newest `updated` wins: never a fork, never a
+   delete, and a device that pairs cannot overwrite a newer text just by writing after it. */
+const blankHtml = (s) => !s.replace(/<\/?(br|div|p|span)\b[^>]*>/gi, '').replace(/&nbsp;/g, ' ').trim();
+const bestClip = (p) => {
+  let best = null;
+  for (const id of Object.keys((has(p.state.colls, 'clip') && p.state.colls.clip) || {}).sort()) {
+    const rec = recOf(p, 'clip', id);
+    if (!ds.isVisible(rec)) continue;
+    const v = viewOf('clip', rec);
+    if (v.updated > 0 && (!best || v.updated > best.updated)) best = Object.assign({ id }, v);
+  }
+  return best;
+};
+/* this device's Clipboard, or a blank one when only the other devices have something for it */
+function clipOf(state, p) {
+  const here = state.notes.find((n) => n.id === CLIP_ID);
+  if (here) return here;
+  const files = Object.values((has(p.state.colls, 'atts') && p.state.colls.atts) || {}).some((r) => ds.isVisible(r) && viewOf('atts', r).note === CLIP_ID);
+  return files || bestClip(p) ? { id: CLIP_ID, title: '⇄ Clipboard', html: '', folder: null, updated: 0, attachments: [] } : null;
+}
+/* Never touched here (a new install, or a store that lost it): nothing about it is an edit */
+const untouched = (n) => !n.updated && !n.html && !(n.attachments || []).length;
+/* `shadow.clip` is the hash of the text the app and devsync last agreed on */
+function mergeClipText(n, p, shadow, ops) {
+  let best = bestClip(p), out = n;
+  const mine = wellFormed(n.html || ''), seen = shadow.clip;
+  /* before the two ever agreed, an empty Clipboard is not an edit: pairing must not wipe the others */
+  const local = seen === undefined ? !blankHtml(mine) : hash(mine) !== seen;
+  const remote = !!best && best.html !== mine && hash(best.html) !== seen;
+  if (local && (!remote || (n.updated || 0) > best.updated)) {
+    if (!best || best.html !== mine) {
+      /* made after seeing `best`, so it stays newer than it even when that clock runs ahead */
+      const updated = Math.max(n.updated || 0, best ? best.updated + 1 : 1);
+      ops.push({ type: recOf(p, 'clip', p.device) ? 'edit' : 'create', coll: 'clip', id: p.device, fields: { html: mine, updated } });
+      if (updated !== n.updated) out = Object.assign({}, n, { updated });
+      best = { id: p.device, html: mine, updated };
+    }
+    shadow.clip = hash(mine);
+  } else if (best) {
+    if (best.html !== mine) out = Object.assign({}, n, { html: best.html, updated: Math.max(n.updated || 0, best.updated) });
+    shadow.clip = hash(best.html);
+  }
+  /* an overtaken text is not kept: a Clear must not leave it behind in this device's own record */
+  const own = recOf(p, 'clip', p.device);
+  if (own && best && best.id !== p.device && viewOf('clip', own).updated) ops.push({ type: 'edit', coll: 'clip', id: p.device, fields: { html: '', updated: 0 } });
+  return out;
+}
+
 /* Three-way merge of the app's notes/folders against devsync's state. Pure but for `p` and `shadow`,
    which the caller commits together. Returns the app's next notes and folders, and the ops to write. */
 function merge(state, p, shadow, label) {
@@ -186,7 +239,11 @@ function merge(state, p, shadow, label) {
     return list.filter((o) => !gone.has(String(o.id))).map((o) => next.get(String(o.id))).concat(added);
   }
 
-  const clip = state.notes.filter((n) => n.id === CLIP_ID);
+  let clip = clipOf(state, p);
+  if (clip && untouched(clip)) {
+    delete shadow.clip;
+    for (const [id, s] of Object.entries(shadow.atts || {})) if (s.note === hash(CLIP_ID)) delete shadow.atts[id];
+  }
   const folders = pass('folders', state.folders || []);
   const notes = pass('notes', state.notes.filter((n) => n.id !== CLIP_ID));
   /* Several notes can list one attachment (a cleanup archives a copy of the note), but a record has one
@@ -196,7 +253,8 @@ function merge(state, p, shadow, label) {
      nothing (the record is then left as it is, and deleted once no note here lists the file, or waits in
      the Trash with its deleted note). A new record takes the first unarchived lister, else the first. */
   const listers = new Map(), owner = new Map(), flat = [];
-  for (const n of notes) {
+  const holders = clip ? [clip].concat(notes) : notes;   // the Clipboard's files travel like a note's
+  for (const n of holders) {
     for (const m of n.attachments || []) {
       const id = String(m.id), list = listers.get(id) || listers.set(id, []).get(id);
       if (!list.length || list[list.length - 1].n !== n) list.push({ n, m });
@@ -215,10 +273,10 @@ function merge(state, p, shadow, label) {
     owner.set(id, o.n.id);
     flat.push(Object.assign({}, o.m, { note: o.n.id }));
   }
-  const atts = pass('atts', flat, new Set(notes.map((n) => n.id)));
+  const atts = pass('atts', flat, new Set(holders.map((n) => n.id)));
   const synced = new Map(atts.map((m) => [String(m.id), m]));
   const entry = (m) => { const meta = Object.assign({}, m); delete meta.note; return meta; };
-  const outNotes = notes.map((n) => {
+  const outNotes = holders.map((n) => {
     const old = n.attachments || [], list = [], seen = new Set();
     for (const m of old) {
       const id = String(m.id);
@@ -235,7 +293,20 @@ function merge(state, p, shadow, label) {
   });
   /* a wiped or half-loaded store must never empty the other devices */
   const massDelete = noteDeletes > 0 && ((noteDeletes > 10 && noteDeletes > noteCount / 2) || (noteCount >= 3 && noteDeletes === noteCount)) ? noteDeletes : 0;
-  return { notes: clip.concat(outNotes), folders, ops, changed, touched, newAtts, massDelete };
+  const dropped = [];
+  if (clip) {
+    const at = holders.indexOf(clip), before = clip.attachments || [];
+    let next = outNotes[at];
+    if (next !== clip) {
+      const kept = new Set((next.attachments || []).map((m) => m.id));
+      dropped.push(...before.filter((m) => !kept.has(m.id)));
+      next = Object.assign({}, next, { updated: Date.now() });   // its files changed here
+    }
+    outNotes[at] = mergeClipText(next, p, shadow, ops);
+    if (outNotes[at].html !== next.html) touched.add(CLIP_ID);   // only new text reloads the editor
+    if (outNotes[at] !== clip || !state.notes.includes(clip)) changed = true;
+  }
+  return { notes: outNotes, folders, ops, changed, touched, newAtts, massDelete, dropped };
 }
 
 /* ---------- files ---------- */
@@ -407,7 +478,7 @@ function reconcile() { return (running = running.then(reconcileNow).catch((e) =>
 async function reconcileNow() {
   const e = engine, cfg = readCfg();
   if (!e || !cfg || cloudOn() || !appReady()) return;
-  let wrote = false, atts = [];
+  let wrote = false, atts = [], dropped = [];
   await txLock(async () => {
     const p = await store.load();
     const app = appReady();
@@ -427,6 +498,7 @@ async function reconcileNow() {
     if (!me || was.name !== cfg.name || (mail && was.email !== mail)) res.ops.push({ type: me ? 'edit' : 'create', coll: 'devices', id: p.device, fields: Object.assign({ name: cfg.name || deviceGuess() }, mail ? { email: mail } : {}) });
     if (res.ops.length) { ds.applyLocalWrite(p, SCHEMA, res.ops, Date.now()); wrote = true; }
     atts = res.newAtts;
+    dropped = res.dropped;
     if (res.changed) {
       const ids = new Set(res.notes.map((n) => n.id));
       const tabs = app.state.tabs.filter((t) => ids.has(t));
@@ -447,6 +519,8 @@ async function reconcileNow() {
     await putAll({ p: JSON.stringify(p), shadow: JSON.stringify(shadow) });
   });
   if (engine !== e) return;
+  /* a file removed from the Clipboard elsewhere goes from here too (not under the lock: it reads devsync) */
+  for (const m of dropped) await extras().Attach.dropBytes(CLIP_ID, m);
   for (const id of atts) toQueue.add(id);
   for (const id of [...toQueue]) {
     const fid = await fileIdOf(id);
@@ -653,7 +727,7 @@ async function status() {
   else if (unsent) line = 'Saved here. Sending…';
   else if (waiting.length) line = 'Sent. Waiting for ' + waiting.map((d) => d.name).join(', ') + '.';
   else { line = unlisted ? 'Sent to your server.' : 'On all devices.'; tone = 'ok'; }
-  const titles = (ids) => [...ids].map((id) => { const r = p && recOf(p, 'notes', id); return (r && viewOf('notes', r).title) || 'Untitled'; });
+  const titles = (ids) => [...ids].map((id) => { if (p && recOf(p, 'clip', id)) return 'the Clipboard'; const r = p && recOf(p, 'notes', id); return (r && viewOf('notes', r).title) || 'Untitled'; });
   return { on: true, line, tone, others, device: p && p.device, name: cfg.name, gone: st.gone, error: st.error, massDelete: st.massDelete, tooLarge: titles(st.tooLarge), bigFiles: st.bigFiles.size, plan, refused: full, syncedAt: st.syncedAt };
 }
 
@@ -696,7 +770,22 @@ function open(name) {
   go(name || (readCfg() ? 'status' : 'intro'));
 }
 function go(name, data) { stopScan(); view.name = name; view.data = data || {}; render(); }
-function refresh() { if (view.el && (view.name === 'status' || view.name === 'show')) render(); }
+function refresh() {
+  if (view.el && (view.name === 'status' || view.name === 'show')) render();
+  clearTimeout(summaryTimer);
+  summaryTimer = setTimeout(summarize, 200);
+}
+/* what the Clipboard card says while device sync is on: it draws at once, so this is kept ready */
+let summed = null, summaryTimer = null;
+async function summarize() {
+  try { summed = readCfg() ? await status() : null; } catch (e) { console.warn('noet-devsync: status', e); }
+  const X = extras();
+  if (X && X.UI) X.UI.render();
+}
+function summary() {
+  if (!readCfg() || unavailable()) return { on: false };
+  return { on: true, tone: (summed && summed.on && summed.tone) || 'busy', line: (summed && summed.line) || '', others: summed && summed.others ? summed.others.length : 0 };
+}
 function loadScript(src) {
   return new Promise((res, rej) => document.head.append(h('script', { src, onload: res, onerror: () => rej(new Error('Could not load the scanner.')) })));
 }
@@ -899,6 +988,7 @@ window.addEventListener('online', () => { if (engine) engine.kick(); });
 window.__noetDevsync = {
   open, close, unavailable, status, code, inspect, join, createLibrary, turnOff, changeKey, trash, restore, deleteForever, syncTrash, forget, settle, ownerOf,
   enabled: () => !!readCfg(),
+  summary,
   onPersist: () => schedule(),
   syncNow: async () => { await start(); await reconcile(); if (engine) await engine.kick(); await reconcile(); },
   merge   // test hook
