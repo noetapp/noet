@@ -466,14 +466,23 @@ function onEvent(e) {
     if (e.state === 'idle') { st.error = ''; st.offline = false; st.syncedAt = Date.now(); }
     if (e.state === 'backoff') st.offline = true;
   }
-  if (e.type === 'error') { st.error = e.error; if (e.error === 'gate' || e.error === 'device_limit') warn('Sync stopped. Click to see why.'); }
+  if (e.type === 'error') { st.error = e.error; if (e.error === 'gate' || e.error === 'device_limit') warn('Sync stopped. Your notes are safe on this device. Click to see what to do.'); }
   /* a full server pauses uploads and keeps cycling, so 'idle' clears st.error: kept until nothing waits */
-  if (e.type === 'error' && e.status === 507 && refusal(e.error) && ours((readCfg() || {}).relayUrl || '')) { st.full = e.error; warn(refusal(e.error).split(':')[0] + '. Click to see why.'); }
-  if (e.type === 'mailboxGone') { st.gone = true; warn('Sync stopped: the key was changed on another device. Click to enter the new code.'); }
+  if (e.type === 'error' && e.status === 507 && refusal(e.error) && ours((readCfg() || {}).relayUrl || '')) { st.full = e.error; warn(refusal(e.error).split(':')[0] + '. Your notes are safe on this device. Click to see what to do.'); }
+  if (e.type === 'mailboxGone') { st.gone = true; warn('Sync stopped: the key was changed on another device. Your notes are safe here. Click to enter the new code.'); }
   if (e.type === 'tooLarge') st.tooLarge.add(e.id);
   if (e.type === 'fileTooLarge') st.bigFiles.add(e.file);
   if (e.type === 'fileError') console.warn('noet-devsync: attachment ' + e.error + ' problem', e.file);
   refresh();
+}
+/* an engine or browser error in plain words, with what to do */
+function syncError(code) {
+  const m = String(code || '');
+  if (/could not save to this device|quota|disk/i.test(m)) return 'this device could not save the changes that arrived. Free up space, then press Try again.';
+  if (/failed to fetch|NetworkError|load failed|network|timed out|timeout/i.test(m)) return 'the sync server cannot be reached. Check your connection, then press Try again.';
+  if (/auth|401|403/i.test(m)) return 'the server did not accept this device. Check the date and time are right, then press Try again. If it persists, pair this device again.';
+  if (m === 'unsupported_delivery') return 'this server is too old or too new for this copy of noet. Update noet, then press Try again.';
+  return 'something went wrong (' + m + '). Press Try again; if it happens again, reload noet.';
 }
 /* a stopped or paused sync must not be something only the sync screen knows */
 let warned = '';
@@ -512,13 +521,13 @@ function readInfo(relayUrl) {
 function refusal(code, plan) {
   const waiting = plan && plan.limits && plan.limits.waitingMaxBytes;
   return {
-    person_quota: 'Sync is waiting: your ' + (waiting ? size(waiting) + ' ' : '') + 'of room for changes that have not reached all your devices is full. Open noet on your other devices so they can catch up.',
-    domain_quota: 'Sync is waiting: people with addresses at your company or domain share about 1 GB on the free plan, and it is full. It frees up as their devices catch up.',
+    person_quota: 'Sync is waiting: your ' + (waiting ? size(waiting) + ' ' : '') + 'of room for changes that have not reached all your devices is full. Open noet on your other devices so they can catch up. Your notes are safe on this device.',
+    domain_quota: 'Sync is waiting: people with addresses at your company or domain share about 1 GB on the free plan, and it is full. It frees up as their devices catch up; there is nothing you need to do, and your notes are safe on this device.',
     relay_full: 'Sync is waiting: our server is full for now. Your notes are safe on this device and will be sent when there is room.',
     /* the per-library cap is as large as the per-email one and is checked first, so this is the usual "full" */
-    quota: 'Sync is waiting: our server cannot take more from this library for now. ' + (waiting ? 'Up to ' + size(waiting) + ' can wait for your other devices; open noet on them so they can catch up.' : 'Your notes are safe on this device.'),
+    quota: 'Sync is waiting: our server cannot take more from this library for now. ' + (waiting ? 'Up to ' + size(waiting) + ' can wait for your other devices; open noet on them so they can catch up. Your notes are safe on this device.' : 'Your notes are safe on this device. Open noet on your other devices so they can catch up.'),
     person_mailboxes: 'Sync could not start: your email already has as many libraries as it can. To use one of them, choose “Enter the pairing code” with a code from a device that has it.',
-    domain_mailboxes: 'Sync could not start: people with addresses at your company or domain already have as many free libraries as they can have together.'
+    domain_mailboxes: 'Sync could not start: people with addresses at your company or domain already have as many free libraries as they can have together. Your notes are safe on this device: join one with its pairing code, or use your own server.'
   }[code] || '';
 }
 /* The emailed-code token is a bearer credential of the server that issued it. It is stored with that
@@ -626,8 +635,8 @@ async function pin(relayUrl, fields) {
   try {
     r = await fetch(gateUrl(relayUrl), { method: 'POST', headers: { 'X-Noet-Pin': '1' }, body: new URLSearchParams(fields) });
     j = await r.json();
-  } catch (e) { throw new Error('Could not reach the sign-in service.'); }
-  if (!j.ok) throw new Error(j.error || 'That did not work.');
+  } catch (e) { throw new Error('Could not reach the sign-in service. Your notes are safe on this device. Check your connection and try again.'); }
+  if (!j.ok) throw new Error(j.error || 'That did not work. Check what you typed, or go Back and ask for a new code.');
   return j;
 }
 
@@ -795,20 +804,20 @@ async function status() {
   if (st.full && engine && !engine.pending.changes && !unsent && !engine.pendingFiles('relay').length) { st.full = ''; warned = ''; }
   const full = plan ? refusal(st.full || st.error, plan) : '';
   let line, tone = 'busy';
-  if (st.massDelete) { line = 'Paused: ' + st.massDelete + ' notes disappeared from this device.'; tone = 'err'; }
-  else if (account() === 'on') { line = 'Paused: this library now syncs with your noet account.'; tone = 'err'; }
-  else if (st.gone) { line = 'The key was changed on another device. Enter the new code.'; tone = 'err'; }
-  else if (st.error === 'gate') { line = 'Sign in again with your email.'; tone = 'err'; }
-  else if (st.error === 'device_limit') { line = 'This library already has ' + (plan && plan.maxDevices ? plan.maxDevices + ' devices, the most it can have.' : 'as many devices as it allows.'); tone = 'err'; }
+  if (st.massDelete) { line = 'Paused: ' + st.massDelete + ' notes disappeared from this device. Nothing has been deleted elsewhere. Choose what to do.'; tone = 'err'; }
+  else if (account() === 'on') { line = 'Paused: this library now syncs with your noet account. Your notes are safe. Press Turn off to end device sync here.'; tone = 'err'; }
+  else if (st.gone) { line = 'The key was changed on another device. Your notes are safe here. Enter the new code.'; tone = 'err'; }
+  else if (st.error === 'gate') { line = 'Sign in again with your email. Your notes are safe on this device.'; tone = 'err'; }
+  else if (st.error === 'device_limit') { line = 'This library already has ' + (plan && plan.maxDevices ? plan.maxDevices + ' devices, the most it can have.' : 'as many devices as it allows.') + ' Your notes are safe here. Remove a device you no longer use.'; tone = 'err'; }
   else if (full) { line = full; tone = 'err'; }
-  else if (st.error) { line = 'Sync stopped: ' + st.error; tone = 'err'; }
+  else if (st.error) { line = 'Sync stopped. Your notes are safe on this device, but ' + syncError(st.error); tone = 'err'; }
   else if (st.offline) line = 'Saved here. Will send when the server can be reached.';
   else if (!others.length) line = 'Saved here. Add a device to start syncing.';
   else if (unsent) line = 'Saved here. Sending…';
   else if (waiting.length) line = 'Sent. Waiting for ' + waiting.map((d) => d.name).join(', ') + '.';
   else { line = unlisted ? 'Sent to your server.' : 'On all devices.'; tone = 'ok'; }
   const titles = (ids) => [...ids].map((id) => { if (p && recOf(p, 'clip', id)) return 'the Clipboard'; const r = p && recOf(p, 'notes', id); return (r && viewOf('notes', r).title) || 'Untitled'; });
-  return { on: true, line, tone, others, device: p && p.device, name: cfg.name, gone: st.gone, error: st.error, massDelete: st.massDelete, tooLarge: titles(st.tooLarge), bigFiles: st.bigFiles.size, plan, refused: full, syncedAt: st.syncedAt };
+  return { on: true, line, tone, others, device: p && p.device, name: cfg.name, gone: st.gone, error: st.error, massDelete: st.massDelete, tooLarge: titles(st.tooLarge), tooLargeNotes: [...st.tooLarge].map((id) => ({ id, title: titles([id])[0] })), bigFiles: st.bigFiles.size, plan, refused: full, syncedAt: st.syncedAt };
 }
 
 /* ---------- screens ---------- */
@@ -867,7 +876,7 @@ function summary() {
   return { on: true, tone: (summed && summed.on && summed.tone) || 'busy', line: (summed && summed.line) || '', others: summed && summed.others ? summed.others.length : 0 };
 }
 function loadScript(src) {
-  return new Promise((res, rej) => document.head.append(h('script', { src, onload: res, onerror: () => rej(new Error('Could not load the scanner.')) })));
+  return new Promise((res, rej) => document.head.append(h('script', { src, onload: res, onerror: () => rej(new Error('Could not load the scanner. Paste or type the code instead.')) })));
 }
 async function scan(video, done) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('No camera here. Paste or type the code instead.');
@@ -896,7 +905,7 @@ async function render() {
   const err = h('p', { class: 'err', role: 'alert' }, d.error || '');
   const btn = (label, fn, cls, id) => h('button', Object.assign({ type: 'button', onclick: async (ev) => {
     const b = ev.currentTarget; b.disabled = true; err.textContent = '';
-    try { await fn(); } catch (e) { err.textContent = (e && e.message) || String(e); }
+    try { await fn(); } catch (e) { const m = (e && e.message) || String(e); err.textContent = /failed to fetch|NetworkError|load failed/i.test(m) ? 'Could not reach the server. Your notes are safe on this device. Check your connection and try again.' : m; }
     b.disabled = false;
   } }, cls ? { class: cls } : {}, id ? { 'data-dv': id } : {}), label);
   const input = (id, props) => h('input', Object.assign({ 'data-dv': id, autocomplete: 'off' }, props));
@@ -989,6 +998,7 @@ async function render() {
       btn('Delete them on every device', async () => { st.allowDelete = true; await reconcile(); render(); }));
     if (s.gone) add(btn('Enter the new code', () => go('join'), 'go'));
     if (s.error === 'gate') add(btn('Sign in', () => go('email', { relayUrl: readCfg().relayUrl }), 'go'));
+    else if (s.error && !s.gone && !s.massDelete && !s.refused && s.error !== 'device_limit') add(btn('Try again', async () => { st.error = ''; await reconcile(); if (engine) await engine.kick(); else await start(); render(); }, 'go', 'retry'));
     for (const o of s.others) {
       add(h('div', { class: 'row' }, h('span', {}, o.name + (o.unlisted ? '' : o.pending ? ' · waiting' : ' · up to date')),
         !o.unlisted && btn('Remove', () => go('status', { sure: 'rm:' + o.id }), '', 'remove')));
@@ -1001,8 +1011,11 @@ async function render() {
           btn('Cancel', () => go('status'), '', 'remove-cancel'));
       }
     }
-    if (s.tooLarge.length) para('Too large to sync, kept on this device: ' + s.tooLarge.join(', '));
-    if (s.bigFiles) para(s.bigFiles + ' file(s) over the ' + (s.plan && s.plan.fileMaxBytes ? size(s.plan.fileMaxBytes) : 'size') + ' limit stay on this device only.');
+    if (s.tooLarge.length) {
+      para('Too large to sync. These are safe on this device; split them into smaller notes to sync them:');
+      for (const t of s.tooLargeNotes) add(h('div', { class: 'row' }, h('span', {}, t.title), btn('Open note', () => { close(); window.__noetApp.openNote(t.id); }, '', 'open-note')));
+    }
+    if (s.bigFiles) para(s.bigFiles + ' file(s) over the ' + (s.plan && s.plan.fileMaxBytes ? size(s.plan.fileMaxBytes) : 'size') + ' limit stay on this device only. They are safe here; copy them to your other devices another way.');
     const nm = input('name', { value: s.name || '', 'aria-label': 'Name of this device' });
     nm.onchange = () => { writeCfg(Object.assign({}, readCfg(), { name: nm.value.trim() || deviceGuess() })); schedule(0); };
     add(h('p', {}, 'This device is called'), nm,

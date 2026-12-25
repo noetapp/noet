@@ -146,7 +146,9 @@ const StoreHealth = {
     this.err = msg;
     try { console.error('noet: local store write failed', e); } catch (x) {}
     Cloud.state = 'err'; Cloud.err = msg;
-    if (fresh) UI.toast(msg, true, 20000);
+    if (fresh) problem('store', 'Changes are not being saved', msg, [
+      { label: 'Export all', run: () => window.__noetApp && window.__noetApp.exportAll() },
+      { label: 'Try saving again', run: () => { this.err = ''; Cloud.retry(); } }]);
     if (SyncStatus.shown()) SyncStatus.set('error', msg);
     UI.render();
   },
@@ -154,6 +156,7 @@ const StoreHealth = {
     if (!this.err) return;
     const was = this.err;
     this.err = '';
+    clearProblem('store');
     if (Cloud.err === was) { Cloud.err = ''; Cloud.state = Cloud.enabled ? 'ok' : 'off'; }
     UI.render();
   }
@@ -291,7 +294,8 @@ const FS = {
   },
   async pick() {
     if (!window.showDirectoryPicker) {
-      if (await this.engageFallback()) {
+      if (!(await this.engageFallback())) UI.toast('This browser will not let noet keep a backup. ' + safe() + ' Use Export all to save a copy.', true, 12000);
+      else {
         UI.render(); Backups.run();
         UI.toast('This browser cannot open folders, so attachments and backups stay in browser storage. Use Export all or "Download backup" for a copy on this computer.');
       }
@@ -305,7 +309,12 @@ const FS = {
       UI.render(); Backups.run(); Attach.hydrateInline(); Attach.importFolder();
       if (earlier) UI.toast('Folder connected. It already holds backups — click to restore from one.', false, 15000).addEventListener('click', () => UI.panel('restore'));
       else UI.toast('Folder connected — attachments in files/, backups in backups/.');
-    } catch (e) { /* cancelled */ }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;   // the dialog was closed
+      console.warn('noet: folder not connected', e);
+      problem('folder', 'That folder could not be connected', 'noet could not use that folder (' + ((e && e.message) || e) + '). ' + safe() + ' Choose it again, or pick another folder such as one inside Documents.',
+        [{ label: 'Choose folder…', run: () => this.pick() }]);
+    }
   },
   async reconnect() {
     if (this.mode === 'fallback') { this.status = 'ok'; UI.render(); Backups.run(); return; }
@@ -314,8 +323,14 @@ const FS = {
       const p = await this.root.requestPermission({ mode: 'readwrite' });
       this.status = p === 'granted' ? 'ok' : 'prompt';
       UI.render();
-      if (this.status === 'ok') Backups.run();
-    } catch (e) {}
+      if (this.status === 'ok') { clearProblem('folder'); Backups.run(true); }
+      else problem('folder', 'Backups are paused', 'noet was not given permission to use the folder. ' + safe() + ' Press Reconnect folder and choose Allow, or pick another folder.',
+        [{ label: 'Reconnect folder', run: () => this.reconnect() }, { label: 'Choose folder…', run: () => this.pick() }]);
+    } catch (e) {
+      console.warn('noet: folder not reconnected', e);
+      problem('folder', 'Backups are paused', 'The folder could not be reconnected (' + ((e && e.message) || e) + '). ' + safe() + ' ' + window.NoetRestore.ADVICE.folder,
+        [{ label: 'Choose folder…', run: () => this.pick() }]);
+    }
   },
   async dir(name, create) {
     if (!this.root || this.status !== 'ok') return null;
@@ -338,7 +353,13 @@ const FS = {
   async downloadNewestBackup() {
     const best = await this.newestBackup();
     if (!best) { UI.toast('No backup written yet — edit a note first.', true); return; }
-    const f = await best.h.getFile();
+    let f;
+    try { f = await best.h.getFile(); }
+    catch (e) {
+      problem('download', 'The backup could not be downloaded', 'Reading it failed (' + ((e && e.message) || e) + '). ' + safe() + ' Try again, or use Export all.',
+        [{ label: 'Try again', run: () => this.downloadNewestBackup() }]);
+      return;
+    }
     const a = document.createElement('a');
     const u = URL.createObjectURL(f);
     a.href = u; a.download = best.name;
@@ -351,6 +372,19 @@ const FS = {
 
 const Backups = {
   lastAt: 0, running: false, timer: null,
+  trouble: '', said: '',   // why the last run wrote nothing; the cause already announced
+  failed(e, manual) {
+    const cause = window.NoetRestore.errorCause(e), why = (e && e.message) || String(e);
+    const advice = cause === 'offline' || cause === 'other' ? 'Try again. If it keeps failing, choose another folder, or use Export all.' : window.NoetRestore.ADVICE[cause];
+    this.trouble = 'The backup could not be written (' + why + '). ' + safe() + ' ' + advice;
+    console.error('noet: backup failed', e);
+    if (!manual && this.said === cause) return;   // an automatic run does not repeat itself
+    this.said = cause;
+    const retry = { label: 'Try again', run: () => this.run(true) };
+    const fix = fixFor(cause, retry.run);
+    problem('backup', 'Backup failed', this.trouble, fix && fix.label !== retry.label ? [fix, retry] : [retry]);
+  },
+  wrote() { this.trouble = ''; this.said = ''; clearProblem('backup'); clearProblem('folder'); },
   schedule() { clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), 3000); },
   // the snapshot body — identical on web and iOS (restore.html reads either)
   async wrapper() {
@@ -361,14 +395,18 @@ const Backups = {
   },
   async run(manual) {
     if (NativeDocs.on()) return this.runNative(manual);
-    if (FS.status !== 'ok') { UI.render(); return false; }
+    if (FS.status !== 'ok') {
+      this.trouble = FS.status === 'prompt' ? 'noet needs permission to use the folder again, so no backup was written. ' + safe() + ' Press Reconnect folder.'
+        : 'No backup folder is connected. ' + safe() + ' Choose a folder to start backups.';
+      if (manual) problem('backup', 'No backup written', this.trouble, [FS.status === 'prompt' ? { label: 'Reconnect folder', run: () => FS.reconnect() } : { label: 'Choose folder…', run: () => FS.pick() }]);
+      UI.render(); return false;
+    }
     if (this.running) { this.schedule(); return true; }
     this.running = true;
     try {
-      const dir = await FS.dir('backups', true);
-      if (!dir) throw new Error('no backups dir');
+      const dir = await FS.root.getDirectoryHandle('backups', { create: true });
       const wrapper = await this.wrapper();
-      if (!wrapper) return false;
+      if (!wrapper) { this.trouble = 'There are no notes to back up yet.'; return false; }
       const name = 'noet-notes-' + $fmt.stamp() + '.json';
       const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
       await w.write(wrapper); await w.close();
@@ -377,10 +415,13 @@ const Backups = {
       await this.prune(dir);
       this.copyFiles(manual);   // not awaited: gigabytes of attachments must never hold up the next snapshot
       this.lastAt = Date.now();
+      this.wrote();
       UI.render();
       if (manual) UI.toast('Backup written: ' + name);
       return true;
     } catch (e) {
+      if (e && e.name === 'NotAllowedError') FS.status = 'prompt';   // Reconnect asks again
+      this.failed(e, manual);
       UI.render(true);
       return false;
     } finally { this.running = false; }
@@ -417,16 +458,17 @@ const Backups = {
     this.running = true;
     try {
       const wrapper = await this.wrapper();
-      if (!wrapper) return false;
+      if (!wrapper) { this.trouble = 'There are no notes to back up yet.'; return false; }
       const name = 'noet-notes-' + $fmt.stamp() + '.json';
       await NativeDocs.write(name, wrapper);
       await NativeDocs.write('noet-notes-live.json', wrapper);
       await NativeDocs.prune();
       this.lastAt = Date.now();
+      this.wrote();
       if (manual) UI.toast('Backup written: Files › noet › ' + NativeDocs.DIR + '/' + name);
       return true;
     } catch (e) {
-      if (manual) UI.toast('Backup failed: ' + ((e && e.message) || e), true);
+      this.failed(e, manual);
       return false;
     } finally { this.running = false; }
   }
@@ -438,7 +480,12 @@ const Backups = {
    (tab closed, Stop, no network) is finished by the next: a file counts only at its full size.
    Never deletes from the folder. */
 const RETRY_AFTER = 10 * 60 * 1000;   // an automatic run does not re-ask for what just failed
+/* files with no copy anywhere that the person has already been told about: they stay in the
+   backup's status, and do not raise the alarm again */
+const MISSING_KEY = 'noet.backup.missing';
+const toldMissing = () => { try { return new Set(JSON.parse(localStorage.getItem(MISSING_KEY) || '[]')); } catch (e) { return new Set(); } };
 const AttBackup = {
+  missing: [],   // keys with no copy anywhere, as of the last run
   running: null, again: false, manual: false, paused: false, ctl: null, card: null,
   root: null, ok: new Set(), failed: new Map(), line: '', said: '',
   /* signed in (again): what failed for want of the server is worth asking for now */
@@ -461,8 +508,10 @@ const AttBackup = {
       try { r = await this.locked(manual); }
       catch (e) {
         console.error('noet: attachment backup failed', e);
-        this.say('Attachments could not be copied to the backup folder: ' + ((e && e.message) || e));
-        if (this.card) this.card.finish(this.line, { bad: true }); else UI.toast(this.line, true, 10000);
+        const cause = window.NoetRestore.errorCause(e);
+        this.say('Attachments could not be copied to the backup folder (' + ((e && e.message) || e) + '). ' + safe() + ' ' + (cause === 'other' ? 'Try again. If it keeps failing, choose the folder again.' : window.NoetRestore.ADVICE[cause]));
+        const actions = fixes([cause], () => this.start(true));
+        if (this.card) this.card.finish(this.line, { bad: true, actions }); else problem('attbackup', 'Attachments not backed up', this.line, actions);
         this.card = null;
         return null;
       }
@@ -478,7 +527,15 @@ const AttBackup = {
     });
   },
   say(line) { this.line = line; this.paint(); },
-  paint() { const el = document.getElementById('__x-fatt'); if (el) el.textContent = this.line; },
+  paint() {
+    const el = document.getElementById('__x-fatt');
+    if (!el) return;
+    /* before this session's first run, what is known to be missing is still shown */
+    const notes = liveNotes() || [], keys = this.missing.length ? this.missing : this.line ? [] : Array.from(toldMissing());
+    const list = keys.length ? noteList(notes, keys) : null;
+    el.textContent = this.line || (list ? 'Some files have no copy anywhere, so they are not in the backup. ' + window.NoetRestore.ADVICE.gone : '');
+    if (list) el.appendChild(list);
+  },
   async pass(manual) {
     await storeReady();
     await Attach.importFolder();   // first, or it would copy what this run writes into browser storage
@@ -497,7 +554,7 @@ const AttBackup = {
       }
       const ctl = this.ctl = new AbortController();
       if (!this.card && (manual || todo.length > 20)) {
-        this.card = Job.open('Copying attachments to the backup folder', { label: 'Stop', run: () => { this.paused = true; this.ctl.abort(); } });
+        this.card = Job.open('Copying attachments to the backup folder', { label: 'Stop', run: () => { this.paused = true; this.ctl.abort(); } }, 'attbackup');
       }
       const base = all.length - todo.length;
       const r = await R.copyAttachments({
@@ -518,38 +575,115 @@ const AttBackup = {
     return { total: all.length, there: all.filter((it) => this.ok.has(it.key)).length, failed: all.filter((it) => this.failed.has(it.key)).length, stopped };
   },
   report(all, stopped, manual) {
-    const n = (x) => x.toLocaleString('en-US');
+    const R = window.NoetRestore, n = (x) => x.toLocaleString('en-US');
     const there = all.filter((it) => this.ok.has(it.key)).length;
-    const bad = all.filter((it) => this.failed.has(it.key)).map((it) => this.failed.get(it.key));
+    const bad = all.filter((it) => this.failed.has(it.key)).map((it) => Object.assign({ key: it.key }, this.failed.get(it.key)));
+    const gone = bad.filter((f) => R.causeOf(f.why) === 'gone'), other = bad.filter((f) => R.causeOf(f.why) !== 'gone');
+    const told = toldMissing(), fresh = gone.filter((f) => !told.has(f.key));
+    this.missing = gone.map((f) => f.key);
+    const keep = all.filter((it) => !this.ok.has(it.key) && (told.has(it.key) || this.missing.includes(it.key))).map((it) => it.key);
+    try { if (keep.length) localStorage.setItem(MISSING_KEY, JSON.stringify(keep)); else localStorage.removeItem(MISSING_KEY); } catch (e) {}
+    const halted = !!(stopped && stopped !== 'stopped');
+    const trouble = !!(other.length || fresh.length || halted);
     let text = !all.length ? '' : there === all.length ? 'All ' + n(all.length) + ' attachments are in the backup folder.'
       : n(there) + ' of ' + n(all.length) + ' attachments are in the backup folder.';
-    if (bad.length) text += ' ' + n(bad.length) + ' could not be copied: ' + whyList(bad) + '.';
-    if (stopped) text += ' ' + (stopped === 'stopped' ? 'Stopped.' : 'Stopped: ' + stopped + '.') + ' "Back up now" carries on.';
+    if (bad.length || halted) text += ' Your notes are backed up.';
+    for (const g of R.explainFailed(bad)) text += ' ' + g.text;
+    const causes = R.explainFailed(other).map((g) => g.cause);
+    if (halted) {
+      const cause = R.causeOf(stopped);
+      causes.push(cause);
+      text += ' Copying stopped: ' + stopped + '. ' + R.ADVICE[cause];
+    } else if (stopped) text += ' You stopped the copy. "Back up now" carries on.';
     this.say(text);
-    const trouble = !!(bad.length || (stopped && stopped !== 'stopped'));
-    const sign = trouble ? stopped + '|' + bad.map((f) => f.name + f.why).sort().join('|') : '';
-    if (this.card) this.card.finish(text, { bad: trouble, autoClose: !trouble });
-    else if (trouble && (manual || sign !== this.said)) UI.toast(text, true, 15000);
+    const sign = trouble ? stopped + '|' + other.map((f) => f.name + f.why).sort().join('|') : '';
+    const actions = fixes(causes, () => this.start(true)), list = gone.length ? noteList(liveNotes() || [], this.missing) : null;
+    const title = halted || other.length ? 'Some attachments were not backed up' : gone.length ? 'Some files are missing' : '';
+    const opts = { bad: trouble, autoClose: !trouble && !(manual && bad.length), title, actions, list };
+    if (this.card) this.card.finish(text, opts);
+    else if (trouble && (manual || fresh.length || sign !== this.said)) Job.open(title, null, 'attbackup').finish(text, opts);
+    if (!bad.length && !halted) clearProblem('attbackup');
     this.card = null;
     this.said = sign;
   }
 };
 
-/* "7 not on this device or the server (a.png, b.png); 2 ..." */
-function whyList(failed) {
-  const by = new Map();
-  for (const f of failed) by.set(f.why, (by.get(f.why) || []).concat(f.name));
-  return Array.from(by).slice(0, 4).map(([why, names]) => names.length.toLocaleString('en-US') + ' ' + why + ' (' +
-    names.slice(0, 3).join(', ') + (names.length > 3 ? ', …' : '') + ')').join('; ');
+/* Every backup, export, restore and sync error says what happened, whether the notes are safe,
+   and what to do, with a button where noet can do it. The wording by cause is noet-restore.js's. */
+/* never claim the notes are safe while this device is failing to save them */
+const safe = () => StoreHealth.err ? 'Changes are not being saved on this device. Keep this tab open and use Export all.' : 'Your notes are safe on this device.';
+/* a raw error of the sync server or the browser, short and in plain words (the status line) */
+function plainError(msg) {
+  const R = window.NoetRestore, m = String(msg || '');
+  if (!R) return m;
+  const stopped = /stopped retrying/.test(m) ? 'stopped after repeated failures: ' : '';
+  const http = (/HTTP \d{3}/.exec(m) || [])[0];
+  const short = { offline: 'cannot reach the sync server', signin: 'your sign-in has expired', server: 'the sync server had a problem' + (http ? ' (' + http + ')' : '') }[R.causeOf(m)];
+  return short ? stopped + short : m;
 }
+
+/* what kind of trouble a sync error is. The server's words about its own quota or permissions are
+   not this device's disk or folder */
+const cloudCause = (msg) => { const c = window.NoetRestore.causeOf(msg); return c === 'signin' || c === 'offline' || c === 'server' ? c : 'other'; };
+
+function openNote(id) {
+  const app = window.__noetApp;
+  if (!app || !app.openNote) return;
+  UI.closePanel();
+  app.openNote(id);
+}
+/* the notes short of a file, each once, each with a way to it */
+function noteList(notes, keys, ids) {
+  const rows = ids || window.NoetRestore.affected(notes, keys);
+  if (!rows.length) return null;
+  const box = document.createElement('ul');
+  box.className = 'x-files';
+  for (const row of rows) {
+    const li = document.createElement('li'), text = document.createElement('span'), title = document.createElement('b'), files = document.createElement('small'), open = document.createElement('button');
+    title.textContent = row.title;
+    files.textContent = row.files.join(', ');
+    text.append(title, files);
+    open.type = 'button'; open.className = 'b'; open.textContent = 'Open note';
+    open.setAttribute('aria-label', 'Open note ' + row.title);
+    open.onclick = () => openNote(row.id);
+    li.append(text, open);
+    box.appendChild(li);
+  }
+  return box;
+}
+
+/* a failure that stays until it is dealt with or closed; one per `key` */
+function problem(key, title, text, actions, list) {
+  const card = Job.open(title, null, key);
+  card.finish(text, { bad: true, actions, list });
+  return card;
+}
+const clearProblem = (key) => { const el = document.querySelector('#__x-jobs [data-key="' + key + '"]'); if (el) el.remove(); };
+
+/* the button that goes with a cause, if noet can do something about it */
+function fixFor(cause, retry) {
+  if (cause === 'signin') return { label: 'Sign in', run: () => Cloud.signIn() };
+  if (cause === 'paused') return { label: 'Sync settings', run: () => UI.panel('sync') };
+  if (cause === 'permission') return { label: 'Reconnect folder', run: () => FS.reconnect() };
+  if (cause === 'folder') return { label: 'Choose folder…', run: () => FS.pick() };
+  if (cause === 'gone') return null;
+  return { label: 'Try again', run: retry };
+}
+const fixes = (causes, retry) => {
+  const out = new Map();
+  for (const c of causes) { const a = fixFor(c, retry); if (a) out.set(a.label, a); }
+  return Array.from(out.values());
+};
 
 /* a long job's card: what it is doing, how far it is, and a way to stop it */
 const Job = {
-  open(title, cancel) {
+  open(title, cancel, key) {
     let box = document.getElementById('__x-jobs');
     if (!box) { box = document.createElement('div'); box.id = '__x-jobs'; document.body.appendChild(box); }
+    if (key) clearProblem(key);
     const el = document.createElement('div');
     el.className = 'job';
+    if (key) el.dataset.key = key;
     el.setAttribute('role', 'status');
     el.innerHTML = '<div class="t"></div><div class="d"></div><progress></progress><div class="row"></div>';
     el.querySelector('.t').textContent = title;
@@ -570,9 +704,11 @@ const Job = {
         const opt = o || {};
         d.textContent = text; bar.remove(); row.textContent = '';
         el.classList.add('done'); if (opt.bad) el.classList.add('bad');
+        if (opt.title) el.querySelector('.t').textContent = opt.title;
+        if (opt.list) el.insertBefore(opt.list, row);
         closed = opt.onClose || null;
         for (const a of opt.actions || []) {
-          if (!a.href) { button(a.label, a.run); continue; }
+          if (!a.href) { button(a.label, () => { close(); a.run(); }); continue; }
           const link = document.createElement('a');
           link.href = a.href; link.download = a.download; link.textContent = a.label; row.appendChild(link);
         }
@@ -615,7 +751,7 @@ const NativeDocs = {
     if (!Share) { UI.toast('Share is unavailable in this build.', true); return false; }
     const uri = best.uri || (await this.fs().getUri({ path: this.DIR + '/' + best.name, directory: 'DOCUMENTS' })).uri;
     try { await Share.share({ title: best.name, files: [uri] }); }
-    catch (e) { if (!/cancel/i.test(String(e && e.message))) UI.toast('Share failed: ' + ((e && e.message) || e), true); }
+    catch (e) { if (!/cancel/i.test(String(e && e.message))) UI.toast('Sharing failed (' + ((e && e.message) || e) + '). The backup is still in Files › noet. Try again, or share it from the Files app.', true, 10000); }
     return true;
   },
   // Settings summary: what built-in storage holds on this phone
@@ -640,6 +776,18 @@ const deviceSync = () => { const D = window.__noetDevsync; return !!(D && D.summ
    answered yet) | 'ok' | 'err' (errMsg says why). pending: an edit is waiting for its push (the
    1.5s debounce and the PUT) — the Clipboard card says "Syncing…", never "Synced", meanwhile.
    Both reach the app through UI.render() → Status.notify() (status().clip). */
+/* the relay's and the browser's errors in plain words; a known word of the relay stays as it is */
+const clipError = (e) => {
+  const m = String((e && e.message) || e);
+  if (/passphrase|decrypt/i.test(m) || (e && e.name === 'OperationError')) return 'wrong passphrase';
+  if (/failed to fetch|NetworkError|load failed|timed out|timeout/i.test(m)) return 'cannot reach the clipboard relay';
+  if (/^HTTP 5\d\d/.test(m)) return 'the clipboard relay had a problem (' + m + ')';
+  return m;
+};
+const clipAdvice = (why) => (/passphrase/.test(why) ? 'Enter the same passphrase as on your other machines.'
+  : /token/i.test(why) ? 'Check the sync token in the Clipboard settings.'
+  : /reach/.test(why) ? 'Check your connection.'
+  : 'Wait a few minutes.');
 const Sync = {
   state: 'off', pending: false, maxAtt: 20 * 1048576, salt: null, lastSeen: 0, lastDecrypted: 0, clearTs: 0,
   lastEdit: 0, pushTimer: null, pollTimer: null,
@@ -741,7 +889,7 @@ const Sync = {
       this.lastSeen = meta.updated;
       this.pending = false; this.state = 'ok'; UI.render();
     } catch (e) {
-      this.pending = false; this.state = 'err'; this.errMsg = e.message; UI.render();
+      this.pending = false; this.state = 'err'; this.errMsg = clipError(e); UI.render();
     }
   },
   async pull(first) {
@@ -763,10 +911,10 @@ const Sync = {
       }
       await this.apply(m);
     } catch (e) {
-      const msg = /passphrase|decrypt/i.test(e.message) ? 'wrong passphrase' : e.message;
+      const msg = clipError(e);
       // surface the error once as a toast (a failure nobody saw cost hours twice); it also
       // stays on the Clipboard card and in its gutter ("Sync error — …") until a pull works
-      if (this.state !== 'err' || this.errMsg !== msg) UI.toast('Clipboard sync problem — ' + msg, true, 6000);
+      if (this.state !== 'err' || this.errMsg !== msg) UI.toast('Clipboard sync problem — ' + msg + '. ' + safe() + ' ' + clipAdvice(msg) + ' It retries by itself. (Click for settings.)', true, 10000).addEventListener('click', () => UI.panel('sync'));
       this.state = 'err';
       this.errMsg = msg;
       console.warn('noet clipboard sync error:', msg);
@@ -777,7 +925,7 @@ const Sync = {
     let meta;
     try { meta = await Crypt.decJSON(m, this.cfg.pass); }
     catch (e) {
-      if (this.state !== 'err' || this.errMsg !== 'wrong passphrase') UI.toast('Clipboard sync problem — wrong passphrase. Re-enter it in Settings ▸ ⇄ Clipboard & cloud sign-in…', true, 8000);
+      if (this.state !== 'err' || this.errMsg !== 'wrong passphrase') UI.toast('Clipboard sync problem — wrong passphrase. ' + safe() + ' Enter the same passphrase as on your other machines. (Click for settings.)', true, 10000).addEventListener('click', () => UI.panel('sync'));
       this.state = 'err'; this.errMsg = 'wrong passphrase';
       console.warn('noet clipboard sync: wrong passphrase');
       UI.render(); return;
@@ -849,7 +997,7 @@ const Sync = {
     try {
       await writeStateDurable(Object.assign({}, s, { notes }));
     } catch (e) {
-      this.state = 'err'; this.errMsg = 'local write failed: ' + ((e && e.message) || e);
+      this.state = 'err'; this.errMsg = 'the new clipboard could not be saved here (' + ((e && e.message) || e) + '); free up space and it retries';
       console.warn('noet clipboard apply: state write failed — will retry next poll');
       UI.render(); return;
     }
@@ -960,7 +1108,10 @@ const Attach = {
     // the old `&& wrote` here skipped the relay upload entirely: the chip synced,
     // the blob never did, and the receiving machine got "attachment missing"
     if (isClip && Sync.on()) {
-      Sync.uploadAttachment(meta, f).catch((e) => UI.toast('Upload failed: ' + e.message, true));
+      const send = () => Sync.uploadAttachment(meta, f).catch((e) => problem('clipup', 'File not sent to your other machines',
+        '"' + meta.name + '" was not uploaded: ' + clipError(e) + '. It is still in the Clipboard here.' + (/too large/.test(e.message) ? ' Send large files another way.' : ' Try again.'),
+        /too large/.test(e.message) ? [] : [{ label: 'Try again', run: send }]));
+      send();
     }
     return true;
   },
@@ -1092,7 +1243,7 @@ const Attach = {
     }
     if (!file && Sync.on() && (this.activeNote() || {}).id === CLIP_ID) {
       try { file = await Sync.fetchAttachment(meta); }
-      catch (e) { UI.toast('Could not fetch: ' + e.message, true); return; }
+      catch (e) { UI.toast('"' + meta.name + '" could not be fetched: ' + clipError(e) + '. Open it again to retry, or add it to the Clipboard again on the machine that has it.', true, 10000); return; }
     }
     if (!file) { UI.toast('File not found in the noet folder.', true); return; }
     Viewer.show(meta, file);
@@ -1109,7 +1260,7 @@ const Attach = {
       if (app) app.setState({ notes: liveNotes().slice() }, () => app.persist && app.persist());
       UI.toast('Kept — permanent copy in your noet folder.');
       UI.render();
-    } catch (e) { UI.toast('Could not keep: ' + e.message, true); }
+    } catch (e) { UI.toast('"' + meta.name + '" was not kept: ' + clipError(e) + '. Check the folder is connected and try again; files on the relay expire after 48h.', true, 10000); }
   },
   async clearAll() {
     // one click, everything gone, everywhere: note text + every attachment,
@@ -2347,8 +2498,15 @@ const UI = {
       '#__x-jobs .job.bad{border-color:var(--toast-err,#f38ba8);}',
       '#__x-jobs .t{font-weight:600;margin-bottom:2px;}',
       '#__x-jobs .d{overflow-wrap:anywhere;}',
+      '#__x-jobs .job{max-height:calc(100vh - 48px);overflow:auto;}',
+      '.x-files{list-style:none;margin:8px 0 0;padding:0;max-height:min(220px,30vh);overflow:auto;}',
+      '.x-files li{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--bubble-line,rgba(127,132,156,.3));}',
+      '.x-files li > span{min-width:0;overflow-wrap:anywhere;}',
+      '.x-files b,.x-files small{display:block;}',
+      '.x-files small{font-size:11.5px;opacity:.75;}',
+      '.x-files button{flex:none;white-space:nowrap;}',
       '#__x-jobs progress{width:100%;height:6px;margin-top:8px;}',
-      '#__x-jobs .row{display:flex;justify-content:flex-end;gap:8px;margin-top:8px;}',
+      '#__x-jobs .row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px;}',
       '#__x-jobs button,#__x-jobs a{font:inherit;color:inherit;background:transparent;border:1px solid var(--bubble-line,rgba(205,214,244,.3));border-radius:8px;padding:4px 12px;cursor:pointer;text-decoration:none;}',
       '#__x-toasts{position:fixed;bottom:var(--tk-toast-bottom,52px);left:var(--tk-toast-x,50%);transform:translateX(-50%);z-index:130;display:flex;flex-direction:column;gap:8px;align-items:center;width:max-content;max-width:min(560px,calc(100vw - 32px));pointer-events:none;}',
       'html.tk-compact #__x-toasts,body:has(#__x-panel) #__x-toasts,body:has(#__x-viewer) #__x-toasts,body:has(.dk-setscrim) #__x-toasts{left:50%;}',
@@ -2569,9 +2727,9 @@ const UI = {
           const nv = ms.native || {};
           lines.push('On this iPhone: ' + (Number(ms.done) || 0) + ' files · ' + $fmt.size(Number(ms.bytes) || 0) +
             (nv.queued || nv.active ? ' · ' + ((nv.queued || 0) + (nv.active || 0)) + ' still downloading' : ''));
-          if (nv.pausedReason === 'disk') lines.push('Download paused — less than ' + $fmt.size(nv.reserve || 0) + ' free on the iPhone. It resumes when space frees up.');
-          if (Number(ms.missing)) lines.push(ms.missing + ' attachment' + (ms.missing == 1 ? '' : 's') + ' missing on server');
-          if (Number(ms.failed)) lines.push(ms.failed + ' failed integrity checks');
+          if (nv.pausedReason === 'disk') lines.push('Download paused — less than ' + $fmt.size(nv.reserve || 0) + ' free on the iPhone. Free some space and it resumes by itself.');
+          if (Number(ms.missing)) lines.push(ms.missing + ' attachment' + (ms.missing == 1 ? ' is' : 's are') + ' missing on the server. Your notes are safe. Add the file again from a device that has it, or remove it from the note.');
+          if (Number(ms.failed)) lines.push(ms.failed + ' attachment' + (ms.failed == 1 ? '' : 's') + ' did not download correctly. Your notes are safe. Close and reopen noet to try again.');
           if (Number(ms.local)) lines.push(ms.local + ' new file' + (ms.local == 1 ? '' : 's') + ' waiting to upload');
         }
         const el = card.querySelector('#__x-nstat');
@@ -2583,7 +2741,7 @@ const UI = {
       paint();
       card.querySelector('#__x-fbk').onclick = async () => {
         const ok = await Backups.run(true);
-        card.querySelector('#__x-fbkst').textContent = ok ? 'Backup written ' + $fmt.hm() : 'Backup failed';
+        card.querySelector('#__x-fbkst').textContent = ok ? 'Backup written ' + $fmt.hm() : Backups.trouble || 'Backup failed. ' + safe() + ' Press Back up now to try again.';
         paint();
       };
       card.querySelector('#__x-fdl').onclick = () => NativeDocs.shareNewest();
@@ -2596,7 +2754,7 @@ const UI = {
       let status = '';
       if (FS.mode === 'fallback' && FS.status === 'ok') status = 'Storage lives inside the browser, so it is not a copy you can find on this computer. Use Export all (Settings) or "Download backup" for one; Chrome and Edge can back up to a real folder.';
       else if (FS.status === 'ok') status = 'Linked to "' + (FS.root ? FS.root.name : 'folder') + '" — attachments in files/, backups in backups/.';
-      else if (FS.status === 'prompt') status = 'Linked before — this session needs permission again.';
+      else if (FS.status === 'prompt') status = 'noet needs permission to use the folder again, so backups are paused. Your notes are safe. Press Reconnect.';
       else status = 'No folder yet. Attachments are kept ' + (isDesktop() ? 'with your notes on this computer' : 'in this browser\'s storage') + '; backups stay off until you pick one.';
       /* two boxes: the folder (its state, the no-folder risk, its actions) and this browser's own
          store; the one action that moves things forward is the primary (pick a folder, give the
@@ -2625,7 +2783,7 @@ const UI = {
       card.querySelector('#__x-fre').onclick = () => FS.reconnect();
       card.querySelector('#__x-fbk').onclick = async () => {
         const ok = await Backups.run(true);
-        card.querySelector('#__x-fbkst').textContent = ok ? 'Backup written ' + $fmt.hm() : 'Backups unavailable — ' + (FS.status === 'ok' ? 'write failed' : 'no storage');
+        card.querySelector('#__x-fbkst').textContent = ok ? 'Backup written ' + $fmt.hm() : Backups.trouble || 'No backup written. ' + safe() + ' Press Back up now to try again.';
       };
       const dl = card.querySelector('#__x-fdl');
       if (dl) dl.onclick = () => FS.downloadNewestBackup();
@@ -2659,10 +2817,10 @@ const UI = {
         Sync.saveCfg(card.querySelector('#__x-tok').value.trim(), card.querySelector('#__x-pass').value);
         const st = card.querySelector('#__x-sstat');
         st.textContent = 'testing…';
-        try { st.textContent = await Sync.test(); } catch (e) { st.textContent = 'failed: ' + e.message; }
+        try { st.textContent = await Sync.test(); } catch (e) { st.textContent = 'failed: ' + clipError(e) + '. ' + clipAdvice(clipError(e)) + ' Then press Test connection again.'; }
       };
       card.querySelector('#__x-sclear').onclick = async () => {
-        try { await Sync.clearRemote(); } catch (e) { UI.toast('Clear failed: ' + e.message, true); }
+        try { await Sync.clearRemote(); } catch (e) { UI.toast('The remote clipboard was not cleared: ' + clipError(e) + '. ' + clipAdvice(clipError(e)) + ' Then press Clear again.', true, 10000); }
       };
       // cloud sync (personal devices)
       const acc = Cloud.account();
@@ -2721,6 +2879,7 @@ const UI = {
         cstat.textContent = Cloud.session
           ? (Cloud.enabled ? ('Syncing — ' + Cloud.statusLine()) : 'Signed in — sync is off on this device' + (StoreHealth.err ? ' — ' + StoreHealth.err : ''))
           : 'Not signed in on this device.' + (Cloud.authMsg ? ' ' + Cloud.authMsg : '') + (StoreHealth.err ? ' ' + StoreHealth.err : '');
+        if (Cloud.enabled && Cloud.state === 'err' && !StoreHealth.err) cstat.textContent += '. ' + safe() + ' ' + window.NoetRestore.ADVICE[cloudCause(Cloud.err)];
         // manual retry path: the engine stops retrying on its own after MAX_FAILURES
         if (!SyncStatus.shown() && (Cloud.state === 'err' || StoreHealth.err)) {
           cstat.insertAdjacentHTML('afterend', '<div class="row"><button class="b p" id="__x-cretry">Retry sync</button></div>');   // the one thing to do now
@@ -3209,7 +3368,7 @@ const SyncStatus = {
       case 'auth-needed': return 'sign in again to sync';
       case 'syncing': return 'syncing ↑' + this.up + ' ↓' + this.down;
       case 'synced': return 'synced ' + $fmt.hm(new Date(this.lastOk));
-      case 'error': return 'sync error — ' + (this.detail || 'retrying');
+      case 'error': return 'sync error — ' + (this.detail ? plainError(this.detail) : 'retrying') + '. Your notes are safe here; tap Sync now to try again.';
       default: return '';
     }
   },
@@ -3273,7 +3432,10 @@ async function fetchBytes(meta, note, signal) {
   if (fits(kept)) return kept;
   const odd = here || kept;
   let file = null;
-  let why = cloudConfigured() && !Cloud.on() ? 'not on this device, and sync is signed out' : 'not on this device', network = false;
+  /* sync never used on this copy: there is nowhere else the file could be */
+  const synced = cloudConfigured() && (Cloud.session || localStorage.getItem('noet.cloud.on') !== null);
+  let why = synced && !Cloud.on() ? (Cloud.session ? 'not on this device, and sync is turned off' : 'not on this device, and sync is signed out')
+    : deviceSync() ? 'not on this device yet (another of your devices may have it)' : 'not on this device', network = false;
   if (Cloud.on()) {
     for (let attempt = 1; ; attempt++) {
       try { return await Cloud.fetchAtt(meta, signal); }
@@ -3402,14 +3564,25 @@ async function exportAll(docs) {
       });
     card.line('Finishing the file…');
     const end = await sink.close();
-    const missing = r.why.length ? ' ' + r.why.length.toLocaleString('en-US') + ' attachment' + (r.why.length === 1 ? ' is' : 's are') + ' NOT in it: ' + whyList(r.why) + '.' : '';
-    card.finish(end.text + missing, { bad: !!missing, actions: end.actions, onClose: end.onClose });
+    let missing = '', title, list, actions = end.actions;
+    if (r.gaps.length) {
+      const R = window.NoetRestore, groups = R.explainFailed(r.gaps, 'exported');
+      title = 'Export all: saved, with files missing';
+      missing = ' ' + r.gaps.length.toLocaleString('en-US') + ' attachment' + (r.gaps.length === 1 ? ' is' : 's are') + ' NOT in it. All your notes are.' +
+        groups.map((g) => ' ' + g.text).join('');
+      const lost = r.gaps.filter((g) => R.causeOf(g.why) === 'gone').map((g) => g.key);
+      list = lost.length ? noteList(s.notes, lost) : null;
+      actions = (actions || []).concat(fixes(groups.map((g) => g.cause), () => exportAll(docs)).map((a) => (a.label === 'Try again' ? { label: 'Export again', run: a.run } : a)));
+    }
+    card.finish(end.text + missing, { bad: !!missing, title, list, actions, onClose: end.onClose });
   } catch (e) {
     if (sink) await sink.abort().catch(() => {});
     if (ctl.signal.aborted) card.finish('Export cancelled. No file was written.', { autoClose: true });
     else {
       console.error('noet: export failed', e);
-      card.finish('Export failed: ' + ((e && e.message) || e), { bad: true });
+      const cause = window.NoetRestore.errorCause(e);
+      card.finish('Export failed (' + ((e && e.message) || e) + '). No file was saved. Your notes are unchanged. ' +
+        (cause === 'disk' ? window.NoetRestore.ADVICE.disk : 'Try again, and choose another place to save it.'), { bad: true, actions: [{ label: 'Try again', run: () => exportAll(docs) }] });
     }
   } finally {
     exporting = false;
@@ -3440,6 +3613,15 @@ function restoreEnv() {
       if (ps && ps.durable && ps.flush) await ps.flush();
       if (StoreHealth.err) throw new Error('Restored on screen, but saving failed: ' + StoreHealth.err);
       if (plan.fill && app.state.activeId === plan.fill.id) app.loadEditor(true);
+    },
+    showGaps(where, gaps) {
+      const rows = window.NoetRestore.affected(app.state.notes, gaps.map((g) => g.key));
+      /* a note's own ids may differ from the backup's: fall back to the ids restore reported */
+      const list = noteList(app.state.notes, null, rows.length ? rows : Array.from(new Set(gaps.map((g) => g.noteId))).map((id) => {
+        const note = app.state.notes.find((x) => x.id === id);
+        return note && { id, title: note.title || 'Untitled', files: Array.from(new Set(gaps.filter((g) => g.noteId === id).map((g) => g.name))) };
+      }).filter(Boolean));
+      if (list) where.appendChild(list);
     },
     folderPicker: !nativeStore(),
     connected: () => (FS.status !== 'ok' || FS.mode !== 'native' ? null : {
@@ -3688,10 +3870,12 @@ const Cloud = {
   token() { return this.session && this.session.access_token; },
   async signIn() {
     if (workCopy()) { UI.toast('Personal sign-in is not offered on the work copy.', true); return; }
-    if (!this.client) { UI.toast('Cloud sync unavailable in this build.', true); return; }
+    if (!this.client) { UI.toast('This copy of noet has no cloud sync, so there is nothing to sign in to. ' + safe(), true, 8000); return; }
+    const failed = (e) => problem('signin', 'Sign-in failed', 'noet could not sign you in (' + ((e && e.message) || e) + '). ' + safe() + ' Check your connection, then try again.',
+      [{ label: 'Try again', run: () => this.signIn() }]);
     if (this.native) {
       try { await this.native.signIn(); }
-      catch (e) { if (!/cancel/i.test(String(e && (e.code || e.message)))) UI.toast('Sign-in failed: ' + ((e && e.message) || e), true); }
+      catch (e) { if (!/cancel/i.test(String(e && (e.code || e.message)))) failed(e); }
       return;
     }
     try {
@@ -3703,7 +3887,7 @@ const Cloud = {
         provider: 'github',
         options: { redirectTo: bridge + '?b=' + here }
       });
-    } catch (e) { UI.toast('Sign-in failed: ' + e.message, true); }
+    } catch (e) { failed(e); }
   },
   async signOut() {
     if (this.native) await this.native.signOut();
@@ -3914,11 +4098,11 @@ const Cloud = {
         // wording; an engine error text that merely mentions "quota" (e.g. a server-side
         // quota) is shown as-is, never relabelled as this browser's storage
         this.err = StoreHealth.err || ev.err;
-        if (this.engine && this.engine.status && this.engine.status.gaveUp) UI.toast('Cloud sync stopped retrying — ' + this.err + ' Open Settings › Sync to retry.', true, 15000);
+        if (this.engine && this.engine.status && this.engine.status.gaveUp) this.stopped();
       } else if (ev.state === 'ok') {
         // a green cycle never masks a failed local write
         if (StoreHealth.err) { this.state = 'err'; this.err = StoreHealth.err; }
-        else { this.state = 'ok'; this.err = ''; }
+        else { this.state = 'ok'; this.err = ''; clearProblem('cloudsync'); }
       }
       SyncStatus.engineStatus(ev);
       UI.render();
@@ -3927,6 +4111,12 @@ const Cloud = {
     } else if (ev.type === 'restored') {
       UI.toast((ev.folder ? 'Folder "' : '"') + (ev.title || 'Untitled') + '" was edited elsewhere — restored instead of deleted.', false, 8000);
     }
+  },
+  stopped() {
+    const cause = cloudCause(this.err);
+    problem('cloudsync', 'Cloud sync has stopped', 'noet stopped trying after repeated failures (' + plainError(String(this.err).replace(/^stopped retrying after \d+ failed attempts — /, '')) + '). ' +
+      safe() + ' Changes will upload once sync works again. ' + window.NoetRestore.ADVICE[cause],
+      cause === 'signin' ? [{ label: 'Sign in', run: () => this.signIn() }] : [{ label: 'Try again', run: () => this.retry() }]);
   },
   onLocalChange() {
     if (this.on() && this.engine) this.engine.localChange();
@@ -3938,7 +4128,7 @@ const Cloud = {
   statusLine() {
     const st = (this.engine && this.engine.status) || {};
     return window.NoetSyncEngine.statusLine({
-      storeErr: StoreHealth.err, state: this.state === 'err' ? 'err' : st.state, err: this.err || st.err,
+      storeErr: StoreHealth.err, state: this.state === 'err' ? 'err' : st.state, err: plainError(this.err || st.err),
       gaveUp: !!st.gaveUp, lastOk: st.lastOk || 0, outbox: this.outbox
     });
   },

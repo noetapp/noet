@@ -176,3 +176,44 @@ test('the Export all of a big library is not read whole to restore it', async ()
   await R.loadZip(w);
   assert.ok(read < zip.size, read + ' of ' + zip.size);
 });
+
+/* ---------- what a failure says ---------- */
+
+test('each reason a file or a run failed is told apart, and a lost file is never offered a retry', () => {
+  const table = [
+    ['not on this device or the server', 'gone'],
+    ['not on this device', 'gone'],
+    ['not on this device, and sync is signed out', 'signin'],
+    ['not on this device, and sync is turned off', 'paused'],
+    ['not on this device yet (another of your devices may have it)', 'elsewhere'],
+    ['could not be downloaded (server error 500)', 'server'],
+    ['could not be downloaded (server error 401)', 'signin'],
+    ['could not be downloaded (no connection)', 'offline'],
+    ['the sync server cannot be reached', 'offline'],
+    ['arrived incomplete', 'incomplete'],
+    ['could not be written: it broke', 'write'],
+    ['the disk is full', 'disk'],
+    ['noet no longer has permission to write to the folder', 'permission'],
+    ['the backup folder is not available', 'folder']
+  ];
+  for (const [why, cause] of table) assert.equal(R.causeOf(why), cause, why);
+  assert.match(R.ADVICE.gone, /^Trying again will not bring them back\..*add it to the note again; if not, remove it from the note\.$/);
+  const [first, second] = R.explainFailed([{ why: 'could not be downloaded (no connection)' }, { why: 'not on this device or the server' }, { why: 'not on this device or the server' }]);
+  assert.equal(first.cause, 'gone');
+  assert.match(first.text, /^There is no copy of 2 files on this device or the server\./);
+  assert.equal(second.cause, 'offline');
+  assert.match(second.text, /^1 file could not be copied: .*Check your internet/);
+});
+
+test('the notes short of a file are listed by title, each once, a shared file name once', () => {
+  const notes = [
+    note(1, [att(1, 5, 'shot.png'), att(2, 5, 'shot.png'), att(3, 5, 'here.txt')]),
+    { id: 'n2', title: '  ', attachments: [att(4, 5, 'a.pdf')] },
+    note(3, [att(5, 5)])
+  ];
+  const keys = [1, 2, 4].map((i) => att(i).id + '__' + (i === 4 ? 'a.pdf' : 'shot.png'));
+  assert.deepEqual(R.affected(notes, keys), [
+    { id: 'n1', title: 'N1', files: ['shot.png ×2'] },
+    { id: 'n2', title: 'Untitled', files: ['a.pdf'] }
+  ]);
+});

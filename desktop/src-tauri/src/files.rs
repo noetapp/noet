@@ -33,7 +33,7 @@ fn err(e: impl std::fmt::Display) -> String {
 
 /// One plain file name: a single normal path component, with no separators and no `:` (on
 /// Windows "C:x" is drive-relative and `join` would replace the folder with it).
-fn name(n: &str) -> Result<&str, String> {
+pub(crate) fn name(n: &str) -> Result<&str, String> {
     let mut parts = Path::new(n).components();
     let one = matches!((parts.next(), parts.next()), (Some(Component::Normal(c)), None) if c == n);
     if !one || n.len() > 255 || n.contains(['/', '\\', ':', '\0']) {
@@ -110,29 +110,12 @@ fn list(dir: &Path) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// Copy into `files/` every attachment the folder does not hold yet (those added before the
-/// folder was chosen, or while it was unplugged).
-pub fn mirror_attachments(from: &Path, root: &Path) -> Result<usize, String> {
-    if !from.is_dir() {
-        return Ok(0);
-    }
-    let to = sub(root, "files", true)?;
-    let mut n = 0;
-    for e in list(from)? {
-        if fs::metadata(to.join(&e.name)).map(|m| m.len()).ok() != Some(e.size) {
-            write_atomic(&to, &e.name, &fs::read(from.join(&e.name)).map_err(err)?)?;
-            n += 1;
-        }
-    }
-    Ok(n)
-}
-
 /* ---- raw request bodies: the bytes, with the names in headers ---- */
 fn header(req: &Request<'_>, key: &str) -> Result<String, String> {
     let v = req.headers().get(key).and_then(|v| v.to_str().ok()).ok_or("missing header")?;
     percent_encoding::percent_decode_str(v).decode_utf8().map(|s| s.into_owned()).map_err(err)
 }
-fn body(req: &Request<'_>) -> Result<Vec<u8>, String> {
+pub(crate) fn body(req: &Request<'_>) -> Result<Vec<u8>, String> {
     match req.body() {
         InvokeBody::Raw(b) => Ok(b.clone()),
         // the fallback channel (no custom protocol) sends the bytes as a JSON array
@@ -191,14 +174,7 @@ fn describe(root: PathBuf) -> Folder {
 
 #[tauri::command]
 pub async fn folder_current(data: State<'_, Data>) -> Result<Option<Folder>, String> {
-    Ok(data.backup_root().map(|root| {
-        if root.is_dir() {
-            if let Err(e) = mirror_attachments(&data.attachments(), &root) {
-                eprintln!("noet: attachments not copied to the backup folder: {e}");
-            }
-        }
-        describe(root)
-    }))
+    Ok(data.backup_root().map(describe))
 }
 
 /// The system's folder dialog; `None` when the user cancels.
@@ -209,7 +185,7 @@ pub async fn folder_pick(app: AppHandle) -> Result<Option<Folder>, String> {
     let data = app.state::<Data>();
     let text = root.to_str().ok_or("that folder's name cannot be used")?;
     write_atomic(&data.0, "backup-folder", text.as_bytes())?;
-    mirror_attachments(&data.attachments(), &root)?;
+    // the attachments are copied by the page, which shows how far it is and can be stopped
     Ok(Some(describe(root)))
 }
 
@@ -291,17 +267,5 @@ mod tests {
         let gone = dir.path().join("drive");
         assert!(sub(&gone, "backups", true).is_err());
         assert!(!gone.exists());
-    }
-
-    #[test]
-    fn attachments_added_before_the_folder_was_chosen_are_copied_to_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let (from, root) = (dir.path().join("att"), dir.path().join("chosen"));
-        fs::create_dir(&from).unwrap();
-        fs::create_dir(&root).unwrap();
-        write_atomic(&from, "a__one.txt", b"one").unwrap();
-        assert_eq!(mirror_attachments(&from, &root).unwrap(), 1);
-        assert_eq!(fs::read(root.join("files/a__one.txt")).unwrap(), b"one");
-        assert_eq!(mirror_attachments(&from, &root).unwrap(), 0);
     }
 }

@@ -179,11 +179,45 @@ await check('every file in the folder is byte for byte the server\'s; the lost o
     expect(got === want.get(k).sha, 'different bytes: ' + k);
   }
   await page.evaluate(() => window.__noetExtras.backupNow());
-  await page.waitForFunction(() => window.__noetExtras.AttBackup && /could not be copied/.test(window.__noetExtras.AttBackup.line), null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__noetExtras.AttBackup && /There is no copy of/.test(window.__noetExtras.AttBackup.line), null, { timeout: 60000 });
   const line = await page.evaluate(() => window.__noetExtras.AttBackup.line);
   expect(line.includes(ATTS.toLocaleString('en-US') + ' of ' + (ATTS + LOST).toLocaleString('en-US')), line);
-  expect(line.includes(LOST + ' could not be copied: ' + LOST + ' not on this device or the server'), line);
+  expect(line.includes('There is no copy of ' + LOST + ' files on this device or the server. Trying again will not bring them back.'), line);
+  expect(line.includes('Your notes are backed up.'), line);
   return line;
+});
+
+const backupCard = page.locator('#__x-jobs [data-key="attbackup"]');
+const lostNotes = Math.ceil((ATTS + LOST) / PER_NOTE) - Math.floor(ATTS / PER_NOTE);
+await check('the card lists the notes short of a file, by title, and opens one', async () => {
+  await backupCard.locator('.x-files li').first().waitFor({ timeout: 30000 });
+  const titles = await backupCard.locator('.x-files b').allTextContents();
+  expect(titles.length === lostNotes && titles.every((t) => /^Note \d+$/.test(t)) && new Set(titles).size === titles.length, 'listed: ' + titles.join(', '));
+  const files = await backupCard.locator('.x-files small').last().textContent();
+  expect(/^lost\.png( ×\d)?$/.test(files), 'a file name is repeated: ' + files);
+  expect((await backupCard.locator('button', { hasText: 'Try again' }).count()) === 0, 'offered a retry that cannot work');
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'backup-missing.png') });
+  const title = titles[titles.length - 1];
+  await backupCard.locator('button[aria-label="Open note ' + title + '"]').click();
+  await page.waitForFunction((t) => { const s = window.__noetApp.state; return (s.notes.find((n) => n.id === s.activeId) || {}).title === t; }, title, { timeout: 10000 });
+  await backupCard.locator('button', { hasText: 'Close' }).click();
+  return titles.join(', ');
+});
+
+await check('later runs do not raise the alarm again, after a reload too, and the status still says it', async () => {
+  await page.reload();
+  await booted();
+  const r = await page.evaluate(async () => { await window.__noetExtras.backupNow(); const B = window.__noetExtras.AttBackup; B.failed.clear(); B.ok.clear(); B.said = ''; await B.start(false); return { line: B.line }; });
+  await page.evaluate(async () => { document.querySelectorAll('#__x-jobs .job').forEach((e) => e.remove()); const B = window.__noetExtras.AttBackup; B.failed.clear(); B.said = ''; await B.start(false); });
+  const alarms = await page.locator('#__x-jobs .job.bad, #__x-toasts .t.err').allTextContents();
+  expect(!alarms.length, 'raised again: ' + alarms.join(' | '));
+  await page.evaluate(() => window.__noetExtras.openPanel('folder'));
+  const st = page.locator('#__x-fatt');
+  await st.locator('.x-files li').first().waitFor({ timeout: 10000 });
+  expect((await st.textContent()).includes('There is no copy of ' + LOST + ' files'), await st.textContent());
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'backup-status.png') });
+  await page.keyboard.press('Escape');
+  return 'silent, listed in the folder panel';
 });
 
 const openSettings = async () => {
@@ -234,7 +268,10 @@ await check('Export all writes a valid archive to the chosen file, showing progr
   } finally { clearInterval(sampler); }
   const said = await exportCard.textContent();
   expect(/Saved as export\.zip/.test(said), said);
-  expect(said.includes(LOST + ' attachments are NOT in it: ' + LOST + ' not on this device or the server'), said);
+  expect(said.includes(LOST + ' attachments are NOT in it. All your notes are.'), said);
+  expect(said.includes('Trying again will not bring them back.'), said);
+  const rows = await exportCard.locator('.x-files li').count();
+  expect(rows === Math.ceil((ATTS + LOST) / PER_NOTE) - Math.floor(ATTS / PER_NOTE), 'the export card lists ' + rows + ' notes');
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.evaluate(async () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await (await (await navigator.storage.getDirectory()).getFileHandle('export.zip')).getFile());
@@ -377,4 +414,4 @@ await svc.stop();
 web.close();
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log('backup-scale: ' + passed + ' passed, ' + failed + ' failed');
-process.exit(failed || passed !== 10 ? 1 : 0);
+process.exit(failed || passed !== 12 ? 1 : 0);

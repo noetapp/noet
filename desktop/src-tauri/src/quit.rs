@@ -12,6 +12,10 @@ const GIVE_UP: Duration = Duration::from_secs(3);
 static SYSTEM_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn finish(app: &AppHandle) {
+    // an export still being written does not leave its unfinished file behind
+    if let Some(export) = app.try_state::<crate::export::Export>() {
+        export.discard();
+    }
     #[cfg(target_os = "macos")]
     if SYSTEM_QUIT.swap(false, std::sync::atomic::Ordering::SeqCst) {
         // answering "yes" lets a logout or shutdown carry on; exiting ourselves would cancel it

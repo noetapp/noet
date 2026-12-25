@@ -84,6 +84,10 @@ async function rust(ctx) {
       case 'folder_read': return bytes(fs.readFileSync(at(args.dir, args.file)));
       case 'folder_write': fs.writeFileSync(at(head('dir'), head('name')), Buffer.from(args)); return null;
       case 'folder_remove': fs.rmSync(at(args.dir, args.file)); return null;
+      case 'export_pick': state.zip = path.join(TMP, 'export-' + Math.random().toString(36).slice(2) + '.zip'); fs.writeFileSync(state.zip, ''); return path.basename(state.zip);
+      case 'export_write': fs.appendFileSync(state.zip, Buffer.from(args)); return null;
+      case 'export_close': state.saved = state.zip; return null;
+      case 'export_abort': fs.rmSync(state.zip, { force: true }); return null;
       default: return null;
     }
   });
@@ -194,6 +198,16 @@ async function exportAll(page) {
   await dl.saveAs(to);
   await page.keyboard.press('Escape');
   return to;
+}
+/* the desktop app saves through its own dialog and commands, not a browser download */
+async function exportToDisk(page, disk) {
+  disk.saved = null;
+  await openSettings(page);
+  await page.locator('.dk-act[data-act="exportall"]').click();
+  for (let i = 0; i < 300 && !disk.saved; i++) await page.waitForTimeout(100);
+  if (!disk.saved) throw new Error('the export was never saved');
+  await page.keyboard.press('Escape');
+  return disk.saved;
 }
 async function openRestore(page) {
   await openSettings(page);
@@ -448,7 +462,7 @@ const CHECKS = [
     same([fs.readdirSync(path.join(folder, 'files')).length, fs.readdirSync(path.join(folder, 'backups')).some((n) => /^noet-notes-\d{8}-\d{6}\.json$/.test(n))], [2, true], 'the folder holds files and a snapshot');
     const want = await library(src.page);
     const strip = (lib) => lib.notes.map((n) => [n.title, n.html, n.folder, n.archived, n.favorite, n.atts]);
-    const zip = await exportAll(src.page);
+    const zip = await exportToDisk(src.page, src.disk);
     await openSettings(src.page);
     const words = await src.page.locator('.dk-set').innerText();
     expect(/this computer/i.test(words) && !/this browser|your browser|browser.s local/i.test(words), 'Settings speaks of the computer: ' + words.match(/.{0,40}browser.{0,40}/i));

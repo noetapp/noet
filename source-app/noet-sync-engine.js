@@ -654,8 +654,8 @@ const isQuotaError = (e) => !!e && (e.name === 'QuotaExceededError' || e.name ==
   e.code === 22 || e.code === 1014 || /quota|exceeded the quota/i.test(String(e.message || e)));
 /* the reason a local write failed, in words the owner can act on */
 function describeStoreError(e) {
-  if (isQuotaError(e)) return 'This browser is out of storage for noet — changes are not being saved locally. Download a backup, then free up browser storage.';
-  return 'Saving on this device failed (' + ((e && e.message) || e) + ') — changes are not being saved locally.';
+  if (isQuotaError(e)) return 'This browser is out of storage for noet — changes are not being saved locally. Keep this tab open, use Export all to save a copy, then free up browser storage.';
+  return 'Saving on this device failed (' + ((e && e.message) || e) + ') — changes are not being saved locally. Keep this tab open, use Export all to save a copy, then reload.';
 }
 /* the one-line cloud status. "up to date" ONLY when the last cycle (pull included)
    completed, nothing is queued in the outbox, and the last local store write succeeded. */

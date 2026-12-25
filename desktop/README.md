@@ -8,7 +8,8 @@ machine with `desktop/scripts/build.sh`; it stages the files into `desktop/www` 
   pinned to `noet-platform.js` by `tests/desktop`). Attachments are files in `attachments/` beside it.
 - The backup folder is set only by the system's folder dialog. Snapshots go to `backups/`,
   attachments to `files/`.
-- Downloads and exports land in Downloads; pop-out windows get no commands.
+- Export all is written to the file picked in the system's save dialog, a few MB at a time. Other
+  downloads land in Downloads. Pop-out windows get no commands.
 - AI calls and their keys go through Rust. Device sync calls its relay from the page, so the content
   policy allows any https address and this computer's loopback (`scripts/stage-web.mjs`).
 - Tests: `desktop/scripts/build.sh test`, `node --test tests/desktop/*.test.mjs desktop/tests/*.test.mjs`.

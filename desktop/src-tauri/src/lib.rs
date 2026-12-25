@@ -1,5 +1,6 @@
 mod ai;
 mod db;
+mod export;
 mod files;
 mod links;
 mod quit;
@@ -58,6 +59,10 @@ pub fn run() {
             files::folder_read,
             files::folder_write,
             files::folder_remove,
+            export::export_pick,
+            export::export_write,
+            export::export_close,
+            export::export_abort,
             ai::ai_run,
             ai::ai_find,
             ai::ai_pick,
@@ -76,6 +81,7 @@ pub fn run() {
             let data = app.path().app_data_dir()?;
             app.manage(db::Db::open(&data)?);
             app.manage(files::Data(data));
+            app.manage(export::Export::default());
             let (opener, saver) = (app.handle().clone(), app.handle().clone());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("Notes.dc.html".into()))
                 .title("noet")

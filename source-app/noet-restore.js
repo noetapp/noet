@@ -38,7 +38,7 @@ const CLIP_ID = 'clipboard';
 const FORBIDDEN = ['__proto__', 'constructor', 'prototype'];
 
 class Damaged extends Error {
-  constructor(why) { super('This backup is damaged (' + why + '). Nothing was changed.'); this.damaged = true; }
+  constructor(why) { super('This backup is damaged (' + why + '). Nothing was changed. Try an earlier backup, or a different export file.'); this.damaged = true; }
 }
 
 const crc = (bytes) => root.NoetZip.crc32(bytes);
@@ -91,7 +91,7 @@ function checkState(state) {
 function parseSnapshot(text) {
   let w, state;
   try { w = JSON.parse(text); } catch (e) { throw new Damaged('it is cut short or not a backup file'); }
-  if (!isObj(w) || !BACKUP_TYPES.includes(w.type) || typeof w.value !== 'string') throw new Error('That file is not a Noet backup. Nothing was changed.');
+  if (!isObj(w) || !BACKUP_TYPES.includes(w.type) || typeof w.value !== 'string') throw new Error('That file is not a Noet backup. Nothing was changed. Choose an Export all .zip or a backup .json from a backups folder.');
   if (w.crc != null && crc(utf8(w.value)) !== w.crc) throw new Damaged('its checksum does not match');
   try { state = JSON.parse(w.value); } catch (e) { throw new Damaged('its notes cannot be read'); }
   checkState(state);
@@ -267,14 +267,15 @@ async function apply(source, env) {
   const p = plan(source.state, env.state(), env.sanitize, env.safeName);
   // 1. every file in hand and checked before the first write
   const todo = [], done = new Set(), local = new Set();
+  const gaps = [];
   let missing = 0;
   for (const f of p.files) {
     const key = f.meta.id + '__' + f.meta.name;
-    if (done.has(key)) continue;
+    if (done.has(key)) { if (gaps.some((g) => g.key === key)) gaps.push({ key, name: f.meta.name, noteId: f.noteId }); continue; }
     done.add(key);
     if (await env.hasLocal(f.meta)) { local.add(f.meta.id); continue; }
     const blob = await source.getFile(f.from);
-    if (!blob) { missing++; continue; }
+    if (!blob) { missing++; gaps.push({ key, name: f.meta.name, noteId: f.noteId }); continue; }
     if (f.meta.size > 0 && blob.size !== f.meta.size) throw new Damaged('the file ' + f.meta.name + ' is the wrong size');
     todo.push({ meta: f.meta, blob });
   }
@@ -283,7 +284,7 @@ async function apply(source, env) {
   try {
     for (const t of todo) {
       const kept = await env.keep(t.meta, new Blob([await t.blob.arrayBuffer()], { type: t.meta.type || '' }));
-      if (!kept) throw new Error('"' + t.meta.name + '" could not be stored on this device. Nothing was restored.');
+      if (!kept) throw new Error('"' + t.meta.name + '" could not be stored on this device. Nothing was restored. Free some space on this device, then press Restore again.');
       written.push(t.meta);
       if (kept === 'local') local.add(t.meta.id);
     }
@@ -293,7 +294,7 @@ async function apply(source, env) {
   }
   // 3. the notes
   await env.commit(p, local);
-  return { added: p.added, copies: p.copies, same: p.same, files: written.length, missing };
+  return { added: p.added, copies: p.copies, same: p.same, files: written.length, missing, gaps };
 }
 
 /* the new state: what is here now, plus the plan. Nothing here is replaced or removed. */
@@ -374,7 +375,7 @@ async function build(state, docs, bytesFor, captured, opts) {
   const Z = root.NoetZip, parts = [];
   const zip = zipWriter(o.write || (async (p) => { parts.push(p); }), o.limits);
   for (const d of docs) { stopIf(o.signal); await zip.add(d.name, d.data, d.data.length, crc(d.data)); }
-  const items = attachmentList(state.notes), list = [], missing = [], why = [];
+  const items = attachmentList(state.notes), list = [], missing = [], why = [], gaps = [];
   const get = async (it) => {
     try {
       const blob = await bytesFor(it.meta, it.note);
@@ -389,7 +390,7 @@ async function build(state, docs, bytesFor, captured, opts) {
     const got = await ahead.shift();
     stopIf(o.signal);
     const { key, meta } = items[i];
-    if (!got.blob) { missing.push(meta.name); why.push({ name: meta.name, why: got.why }); continue; }
+    if (!got.blob) { missing.push(meta.name); why.push({ name: meta.name, why: got.why }); gaps.push({ key, name: meta.name, why: got.why }); continue; }
     await zip.add('files/' + key, got.blob, got.sum.size, got.sum.crc);
     list.push({ key, size: got.sum.size, crc: got.sum.crc });
   }
@@ -397,7 +398,7 @@ async function build(state, docs, bytesFor, captured, opts) {
   const manifest = utf8(wrap(state, captured, { files: list, missing }));
   await zip.add(MANIFEST, manifest, manifest.length, crc(manifest));
   await zip.finish();
-  return { blob: o.write ? null : new Blob(parts, { type: 'application/zip' }), files: list.length, missing, why };
+  return { blob: o.write ? null : new Blob(parts, { type: 'application/zip' }), files: list.length, missing, why, gaps };
 }
 
 /* ---------- writing: the backup folder's files/ ---------- */
@@ -503,7 +504,84 @@ function preview(source, env) {
 const said = (r) => (r.added || r.files
   ? 'Restored ' + count(r.added, 'note') + ' and ' + count(r.files, 'file') + '.'
   : 'Nothing to restore: everything in this backup is already here.') +
-  (r.missing ? ' ' + count(r.missing, 'attachment') + ' not found in this backup. An Export all zip or the whole backup folder includes them.' : '');
+  (r.missing ? ' ' + count(r.missing, 'attachment') + ' not found in this backup. Your notes are restored without ' + (r.missing === 1 ? 'it' : 'them') +
+    '. An Export all zip or the whole backup folder includes attachments: restore from one of those, or add the files to the notes again.' : '');
+
+/* ---------- saying what went wrong ---------- */
+
+/* why an attachment or a run failed -> what kind of trouble it is. The strings are the app's own
+   (fetchBytes, copyAttachments, fatal) and the browser's */
+function causeOf(why) {
+  const m = String(why || '');
+  if (/signed out|sign.?in|unauthori[sz]ed|HTTP 40[13]|server error 40[13]|jwt|token (has )?expired/i.test(m)) return 'signin';
+  if (/sync is turned off/i.test(m)) return 'paused';
+  if (/another of your devices/i.test(m)) return 'elsewhere';
+  if (/disk is full|no space|quota/i.test(m)) return 'disk';
+  if (/permission|NotAllowedError|not allowed/i.test(m)) return 'permission';
+  if (/backup folder is not available|no files\/ sub-folder|no backups dir|NotFoundError|could not be found/i.test(m)) return 'folder';
+  if (/^could not be written|not written completely/i.test(m)) return 'write';
+  if (/no connection|cannot be reached|failed to fetch|NetworkError|load failed|network|timed out|timeout|offline/i.test(m)) return 'offline';
+  if (/server error|HTTP 5\d\d|HTTP 429/i.test(m)) return 'server';
+  if (/incomplete/i.test(m)) return 'incomplete';
+  if (/^not on this device/i.test(m)) return 'gone';
+  return 'other';
+}
+const errorCause = (e) => causeOf(e ? (e.name === 'QuotaExceededError' ? 'disk is full' : (e.name || '') + ' ' + (e.message || e)) : '');
+
+/* what to do about it */
+const ADVICE = {
+  signin: 'Your sign-in has expired or you are signed out. Sign in, then try again.',
+  paused: 'Sync is turned off on this device. Turn it on, then try again.',
+  elsewhere: 'If another of your devices has them, open noet there, let it finish syncing, then try again. If none has them, add the files again or remove them from the notes.',
+  disk: 'The disk is full. Free some space, then try again.',
+  permission: 'noet no longer has permission to use the folder. Reconnect the folder and choose Allow.',
+  folder: 'The folder cannot be found: it may have been moved or renamed, or its drive unplugged. Put it back, or choose the folder again.',
+  write: 'Check that the folder is still there and can be written to, then try again.',
+  offline: 'There is no connection to the sync server. Check your internet (or VPN), then try again.',
+  server: 'The sync server had a problem. Wait a few minutes, then try again.',
+  incomplete: 'The download was cut off. Try again.',
+  gone: 'Trying again will not bring them back. If you have the original file, add it to the note again; if not, remove it from the note.',
+  other: 'Try again. If it keeps happening, reload the page.'
+};
+
+function restoreError(e, lead) {
+  if (!e) return lead + '. Nothing was changed. Choose the file again.';
+  /* our own refusals already say what happened and what to do */
+  if (e.damaged || (e.name === 'Error' && /Nothing was|Try again|press Restore/i.test(e.message))) return e.message;
+  if (/^Restored on screen/.test(e.message || '')) return e.message + ' Keep this tab open, free up space, then press Try again.';
+  const cause = errorCause(e);
+  return lead + ' (' + (e.message || e) + '). Nothing was changed. ' +
+    (cause === 'disk' ? ADVICE.disk : 'Choose the file or folder again.');
+}
+
+/* failed [{why}] grouped by kind, one sentence each. `gone` comes first: it is the one that
+   needs the person to do something to a note */
+function explainFailed(failed, verb) {
+  const by = new Map();
+  for (const f of failed) { const c = causeOf(f.why); by.set(c, (by.get(c) || []).concat(f)); }
+  return Array.from(by).sort((a, b) => (b[0] === 'gone') - (a[0] === 'gone')).map(([cause, list]) => ({
+    cause, count: list.length,
+    text: (cause === 'gone' ? 'There is no copy of ' + count(list.length, 'file') + ' on this device' + (/server/.test(list[0].why) ? ' or the server' : '')
+      : count(list.length, 'file') + ' could not be ' + (verb || 'copied') + ': ' + list[0].why) + '. ' + ADVICE[cause]
+  }));
+}
+
+/* the notes that list any of these attachment keys, each once, with each file name once
+   ("photo.png ×3" when three different files share it) -> [{ id, title, files: [] }] */
+function affected(notes, keys) {
+  const want = new Set(keys), out = [];
+  for (const note of notes || []) {
+    const names = new Map(), seen = new Set();
+    for (const meta of note.attachments || []) {
+      const key = meta.id + '__' + safeFile(meta.name);
+      if (!want.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      names.set(meta.name, (names.get(meta.name) || 0) + 1);
+    }
+    if (names.size) out.push({ id: note.id, title: String(note.title || '').trim() || 'Untitled', files: Array.from(names, ([name, n]) => (n > 1 ? name + ' ×' + n : name)) });
+  }
+  return out;
+}
 
 /* env adds to apply()'s: folderPicker (bool), connected() -> { snapshots:[{name, read}], getFile }
    | null, done(result). `file` (optional) is preselected (Import of an export lands here). */
@@ -520,8 +598,8 @@ function mountPanel(card, env, file) {
   const $ = (id) => card.querySelector('#' + id);
   const st = $('__x-rst'), go = $('__x-rgo'), sel = $('__x-rsnap');
   let source = null, folder = null, turn = 0;
-  const fail = (e) => { source = null; go.disabled = true; st.textContent = (e && e.message) || 'That backup could not be read. Nothing was changed.'; };
-  const show = (src) => { source = src; st.textContent = preview(src, env).text; go.disabled = false; };
+  const fail = (e) => { source = null; go.disabled = true; st.textContent = restoreError(e, 'That backup could not be read'); };
+  const show = (src) => { go.textContent = 'Restore'; source = src; st.textContent = preview(src, env).text; go.disabled = false; };
 
   const openSnap = async (snap) => {
     const t = ++turn;
@@ -537,7 +615,7 @@ function mountPanel(card, env, file) {
     folder = f;
     const snaps = f.snapshots.slice().sort((a, b) => (sortName(a.name) < sortName(b.name) ? 1 : -1));
     $('__x-rsnaps').hidden = !snaps.length;
-    if (!snaps.length) { fail(new Error('No Noet backups in that folder.')); return; }
+    if (!snaps.length) { fail(new Error('No Noet backups in that folder. Choose your backup folder (the one that holds backups/), or backups/ itself. Nothing was changed.')); return; }
     sel.textContent = '';
     snaps.forEach((s, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = stampOf(s.name); sel.appendChild(o); });
     sel.onchange = () => openSnap(snaps[Number(sel.value)]);
@@ -576,13 +654,20 @@ function mountPanel(card, env, file) {
     try {
       const r = await apply(source, env);
       st.textContent = said(r);
+      if (env.showGaps) env.showGaps(st, r.gaps);
+      go.textContent = 'Restore';
       env.done(r, said(r));
-    } catch (e) { fail(e); }
+    } catch (e) {
+      st.textContent = restoreError(e, 'The backup could not be restored');
+      /* a damaged backup will fail again; anything else (space, another tab) can be tried again */
+      if (e && e.damaged) source = null;
+      else { go.disabled = false; go.textContent = 'Try again'; }
+    }
   };
 
   if (file) openFile(file);
   else { const c = env.connected(); if (c) c.snapshots().then((snapshots) => { if (snapshots.length && !source && !turn) list({ snapshots, getFile: c.getFile }); }); }
 }
 
-root.NoetRestore = { SNAP, MANIFEST, Damaged, wrap, parseSnapshot, loadZip, loadJson, folderSource, plan, apply, merge, zipWriter, build, attachmentList, copyAttachments, fitName, mountPanel };
+root.NoetRestore = { SNAP, MANIFEST, Damaged, wrap, parseSnapshot, loadZip, loadJson, folderSource, plan, apply, merge, zipWriter, build, attachmentList, copyAttachments, fitName, mountPanel, causeOf, errorCause, ADVICE, explainFailed, affected };
 })(typeof self !== 'undefined' ? self : globalThis);

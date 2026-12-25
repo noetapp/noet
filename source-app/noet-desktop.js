@@ -110,6 +110,36 @@
     return folderHandle(info);
   };
 
+  /* The save dialog, shaped like the browser's: Export all writes through it into the file Rust
+     opened, a few MB at a time, so a library of gigabytes is never held in the web view. */
+  const CHUNK = 4 * 1048576;
+  function writable() {
+    let held = [], size = 0;
+    const flush = async () => {
+      if (!size) return;
+      const bytes = new Uint8Array(await new Blob(held).arrayBuffer());
+      held = []; size = 0;
+      await call('export_write', bytes);
+    };
+    return {
+      async write(piece) {
+        const blob = new Blob([piece]);
+        for (let at = 0; at < blob.size;) {
+          const part = blob.slice(at, at + CHUNK - size);
+          held.push(part); size += part.size; at += part.size;
+          if (size >= CHUNK) await flush();
+        }
+      },
+      async close() { await flush(); await call('export_close'); },
+      async abort() { held = []; size = 0; await call('export_abort'); }
+    };
+  }
+  window.showSaveFilePicker = async (options) => {
+    const name = await call('export_pick', { name: options.suggestedName });
+    if (!name) throw new DOMException('No file chosen', 'AbortError');
+    return { kind: 'file', name, createWritable: async () => writable() };
+  };
+
   /* what the app's modules say about "this browser" is not true here */
   const toast = (msg, bad) => { const X = window.__noetExtras; if (X && X.UI) X.UI.toast(msg, bad); };
   function fitExtras() {

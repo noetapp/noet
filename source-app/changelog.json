@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "2026.12.25.3",
+      "version": "2026.12.25.4",
       "date": "2026-12-25",
       "features": [
         "First public release of noet."
