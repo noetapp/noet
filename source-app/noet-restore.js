@@ -48,6 +48,16 @@ const hash = (s) => hex(crc(utf8(s)));
 const uuidFrom = (s) => { const h = [1, 2, 3, 4].map((i) => hash(i + ':' + s)).join(''); return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20); };
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const isId = (x) => typeof x === 'string' && x.length > 0 && x.length <= 200;
+/* a file name the folder and the service accept (Attach.safeName and the service's safeName) */
+const safeFile = (name) => String(name || 'file').replace(/[\/\\?%*:|"<>\x00-\x1f]/g, '_').slice(-120) || 'file';
+/* a file system takes 255 BYTES of name and the browser adds ".crswap" while it writes: a long
+   non-Latin name loses its front, keeping the extension */
+function fitName(key) {
+  if (utf8(key).length <= 240) return key;
+  const cut = key.indexOf('__') + 2, head = key.slice(0, cut), rest = Array.from(key.slice(cut));
+  while (rest.length && utf8(head + rest.join('')).length > 240) rest.shift();
+  return head + rest.join('');
+}
 const own = (o) => { const out = {}; Object.keys(o).forEach((k) => { if (!FORBIDDEN.includes(k)) out[k] = o[k]; }); return out; };
 
 /* ---------- reading ---------- */
@@ -89,30 +99,37 @@ function parseSnapshot(text) {
   return { wrapper: w, state };
 }
 
-/* an Export all zip, checked whole: the archive's own checksums, then every file its manifest
-   lists. The zip may have been unpacked and re-zipped with a top folder. */
-async function loadZip(bytes, name) {
+/* an Export all zip (a File/Blob, or bytes), checked whole: every file its manifest lists, by
+   size and checksum, a piece at a time, so an archive bigger than memory restores too. The zip
+   may have been unpacked and re-zipped with a top folder. */
+async function loadZip(input, name, onProgress) {
   const Z = root.NoetZip;
-  let end = -1;
-  for (let i = bytes.length - 22; i >= 0 && i >= bytes.length - 22 - 0xFFFF; i--) {
-    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 5 && bytes[i + 3] === 6) { end = i; break; }
-  }
-  if (end < 0) throw new Damaged('the zip is cut short or not a zip');
-  let got;
-  try { got = await Z.readAll(bytes); } catch (e) { throw new Damaged(e && e.message || 'unreadable zip'); }
-  if (got.failed.length) throw new Damaged(got.failed[0].name + ': ' + got.failed[0].why);
-  const man = got.files.find((f) => f.name === MANIFEST || f.name.endsWith('/' + MANIFEST));
+  const file = input instanceof Blob ? input : new Blob([input]);
+  let entries;
+  try { entries = await Z.openBlob(file); }
+  catch (e) { throw new Damaged(e && e.message === 'not a zip' ? 'the zip is cut short or not a zip' : (e && e.message) || 'unreadable zip'); }
+  const man = entries.find((f) => f.name === MANIFEST || f.name.endsWith('/' + MANIFEST));
   if (!man) throw new Error('This zip has no Noet backup inside. To bring in Markdown files, use Import. Nothing was changed.');
   const top = man.name.slice(0, -MANIFEST.length);
-  const { wrapper, state } = parseSnapshot(new TextDecoder().decode(man.data));
-  const byName = new Map(got.files.map((f) => [f.name, f.data]));
-  const files = new Map();
-  for (const f of wrapper.files || []) {
-    const data = byName.get(top + 'files/' + f.key);
-    if (!data || data.length !== f.size || crc(data) !== f.crc) throw new Damaged('the file ' + String(f.key).replace(/^.*?__/, '') + ' is missing or altered');
+  const bytes = async (e) => {
+    let data;
+    try { data = await e.blob(); } catch (err) { throw new Damaged(err.message); }
+    return data;
+  };
+  const text = await bytes(man);
+  if ((await Z.crcOfBlob(text)).crc !== man.crc) throw new Damaged('its checksum does not match');
+  const { wrapper, state } = parseSnapshot(await text.text());
+  const byName = new Map(entries.map((f) => [f.name, f]));
+  const files = new Map(), list = wrapper.files || [];
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i], entry = byName.get(top + 'files/' + f.key);
+    const data = entry && await bytes(entry);
+    const sum = data && data.size === f.size && await Z.crcOfBlob(data);
+    if (!sum || sum.crc !== f.crc) throw new Damaged('the file ' + String(f.key).replace(/^.*?__/, '') + ' is missing or altered');
     files.set(f.key, data);
+    if (onProgress) onProgress({ done: i + 1, total: list.length });
   }
-  return { label: name || 'export', state, getFile: async (key) => (files.has(key) ? new Blob([files.get(key)]) : null) };
+  return { label: name || 'export', state, getFile: async (key) => files.get(key) || null };
 }
 
 /* a snapshot .json; its files come from `getFile` (a folder), else from what is already here */
@@ -294,48 +311,165 @@ function merge(state, p, local) {
 
 /* ---------- writing: Export all ---------- */
 
-/* stored (uncompressed) zip; entries [{ name, data: Uint8Array | Blob, size, crc }] */
-function zip(entries) {
-  const chunks = [], central = [];
+/* a stored (uncompressed) zip, written as it is made: `write` takes Uint8Array and Blob pieces in
+   order. ZIP64 records appear only past 4 GB or 65,535 entries (`limits` lets a test see them). */
+function zipWriter(write, limits) {
+  const max32 = (limits && limits.max32) || 0xFFFFFFFF, max16 = (limits && limits.max16) || 0xFFFF;
+  const central = [];
   let offset = 0;
-  const u16 = (v) => [v & 255, (v >> 8) & 255];
-  const u32 = (v) => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
-  for (const e of entries) {
-    const name = utf8(e.name);
-    const head = [].concat(u16(20), u16(0x800), u16(0), u16(0), u16(0x21), u32(e.crc), u32(e.size), u32(e.size), u16(name.length), u16(0));
-    const local = new Uint8Array(u32(0x04034b50).concat(head));
-    chunks.push(local, name, e.data);
-    central.push(new Uint8Array(u32(0x02014b50).concat(u16(20), head, u16(0), u16(0), u16(0), u32(0), u32(offset))), name);
-    offset += local.length + name.length + e.size;
-  }
-  const cdSize = central.reduce((a, b) => a + b.length, 0);
-  if (entries.length >= 0xFFFF || offset + cdSize >= 0xFFFFFFFF) throw new Error('This library is too large for one zip (4 GB or 65,000 files).');
-  const end = new Uint8Array(u32(0x06054b50).concat(u16(0), u16(0), u16(entries.length), u16(entries.length), u32(cdSize), u32(offset), u16(0)));
-  return new Blob(chunks.concat(central, [end]), { type: 'application/zip' });
+  const u16 = (v) => [v & 255, (v >>> 8) & 255];
+  const u32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  const u64 = (v) => u32(v % 0x100000000).concat(u32(Math.floor(v / 0x100000000)));
+  const fixed = (version, big, sum, size, nameLen, extraLen) => [].concat(u16(version), u16(0x800), u16(0), u16(0), u16(0x21), u32(sum),
+    u32(big ? 0xFFFFFFFF : size), u32(big ? 0xFFFFFFFF : size), u16(nameLen), u16(extraLen));
+  const extra = (values) => (values.length ? [].concat(u16(1), u16(8 * values.length), ...values.map(u64)) : []);
+  return {
+    async add(entryName, data, size, sum) {
+      const name = utf8(entryName), big = size >= max32, far = offset >= max32;
+      const x = extra(big ? [size, size] : []);
+      const local = new Uint8Array(u32(0x04034b50).concat(fixed(big ? 45 : 20, big, sum, size, name.length, x.length)));
+      const cx = extra((big ? [size, size] : []).concat(far ? [offset] : []));
+      const version = big || far ? 45 : 20;
+      central.push(new Uint8Array(u32(0x02014b50).concat(u16(version), fixed(version, big, sum, size, name.length, cx.length),
+        u16(0), u16(0), u16(0), u32(0), u32(far ? 0xFFFFFFFF : offset))), name, new Uint8Array(cx));
+      await write(local); await write(name); if (x.length) await write(new Uint8Array(x)); await write(data);
+      offset += local.length + name.length + x.length + size;
+    },
+    async finish() {
+      const count = central.length / 3, cdSize = central.reduce((a, b) => a + b.length, 0);
+      for (const part of central) if (part.length) await write(part);
+      const big = count >= max16 || cdSize >= max32 || offset >= max32;
+      if (big) {
+        await write(new Uint8Array([].concat(u32(0x06064b50), u64(44), u16(45), u16(45), u32(0), u32(0), u64(count), u64(count), u64(cdSize), u64(offset))));
+        await write(new Uint8Array([].concat(u32(0x07064b50), u32(0), u64(offset + cdSize), u32(1))));
+      }
+      await write(new Uint8Array([].concat(u32(0x06054b50), u16(0), u16(0), u16(big ? 0xFFFF : count), u16(big ? 0xFFFF : count),
+        u32(big ? 0xFFFFFFFF : cdSize), u32(big ? 0xFFFFFFFF : offset), u16(0))));
+    }
+  };
 }
 
-/* state: {notes, folders, ...}; docs: [{name, data: Uint8Array}] (the readable .md files);
-   bytesFor(meta, note) -> Blob | null. -> { blob, files, missing: [names] } */
-async function build(state, docs, bytesFor, captured) {
-  const entry = (name, data) => ({ name, data, size: data.length, crc: crc(data) });
-  const files = [], list = [], missing = [], seen = new Set();
-  for (const n of state.notes) {
-    for (const a of n.attachments || []) {
-      const key = a.id + '__' + a.name;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      let blob = null;
-      try { blob = await bytesFor(a, n); } catch (e) { console.error('noet export: ' + a.name, e); }
-      if (!blob) { missing.push(a.name); continue; }
-      const data = new Uint8Array(await blob.arrayBuffer());
-      // the Blob itself goes into the zip, so the bytes are not held twice
-      const e = { name: 'files/' + key, data: blob, size: data.length, crc: crc(data) };
-      files.push(e);
-      list.push({ key, size: e.size, crc: e.crc });
+/* every attachment of these notes once: [{ key, meta, note }] */
+function attachmentList(notes) {
+  const out = new Map();
+  for (const note of notes || []) {
+    for (const meta of note.attachments || []) {
+      const key = meta.id + '__' + safeFile(meta.name);
+      if (!out.has(key)) out.set(key, { key, meta, note });
     }
   }
-  const manifest = entry(MANIFEST, utf8(wrap(state, captured, { files: list, missing })));
-  return { blob: zip([manifest].concat(docs.map((d) => entry(d.name, d.data)), files)), files: files.length, missing };
+  return Array.from(out.values());
+}
+
+const cancelled = () => { const e = new Error('cancelled'); e.name = 'AbortError'; return e; };
+const stopIf = (signal) => { if (signal && signal.aborted) throw cancelled(); };
+
+/* state: {notes, folders, ...}; docs: [{name, data: Uint8Array}] (the readable .md files);
+   bytesFor(meta, note) -> Blob | null (or throws why). opts: write(piece) streams the zip out
+   (else it is returned as `blob`), signal, onProgress({done, total}), concurrency, limits.
+   -> { blob, files, missing: [names], why: [{name, why}] }. The manifest goes last: it lists
+   the checksums of the files as they were written. */
+async function build(state, docs, bytesFor, captured, opts) {
+  const o = opts || {};
+  const Z = root.NoetZip, parts = [];
+  const zip = zipWriter(o.write || (async (p) => { parts.push(p); }), o.limits);
+  for (const d of docs) { stopIf(o.signal); await zip.add(d.name, d.data, d.data.length, crc(d.data)); }
+  const items = attachmentList(state.notes), list = [], missing = [], why = [];
+  const get = async (it) => {
+    try {
+      const blob = await bytesFor(it.meta, it.note);
+      return blob ? { blob, sum: await Z.crcOfBlob(blob) } : { why: 'not on this device' };
+    } catch (e) { return { why: (e && e.message) || 'could not be read' }; }
+  };
+  /* several fetches at once, written in order */
+  const ahead = [], width = o.concurrency || 4;
+  for (let i = 0, next = 0; i < items.length; i++) {
+    if (o.onProgress) o.onProgress({ done: i, total: items.length });
+    while (next < items.length && ahead.length < width) ahead.push(get(items[next++]));
+    const got = await ahead.shift();
+    stopIf(o.signal);
+    const { key, meta } = items[i];
+    if (!got.blob) { missing.push(meta.name); why.push({ name: meta.name, why: got.why }); continue; }
+    await zip.add('files/' + key, got.blob, got.sum.size, got.sum.crc);
+    list.push({ key, size: got.sum.size, crc: got.sum.crc });
+  }
+  if (o.onProgress) o.onProgress({ done: items.length, total: items.length });
+  const manifest = utf8(wrap(state, captured, { files: list, missing }));
+  await zip.add(MANIFEST, manifest, manifest.length, crc(manifest));
+  await zip.finish();
+  return { blob: o.write ? null : new Blob(parts, { type: 'application/zip' }), files: list.length, missing, why };
+}
+
+/* ---------- writing: the backup folder's files/ ---------- */
+
+/* what stops every further copy, as opposed to one file's trouble */
+function fatal(e) {
+  const n = e && e.name, m = String((e && e.message) || e);
+  if (n === 'QuotaExceededError' || /no space left|disk full/i.test(m)) return 'the disk is full';
+  if (n === 'NotAllowedError') return 'noet no longer has permission to write to the folder';
+  if (/backup folder is not available/i.test(m)) return 'the backup folder is not available';
+  return '';
+}
+
+/* put every attachment in `items` (attachmentList) into the folder handle `dir`.
+   A file counts as there only when it has the right size: the server's (`manifest`, Map key ->
+   {size}), else the note's. So a run that was cut off is finished by the next one.
+   local(meta) -> Blob|null; fetch(meta, note) -> Blob, or throws why (.network: no server).
+   -> { total, present (were there), copied, ok: [keys there now], failed: [{key, name, why}], stopped: ''|why } */
+async function copyAttachments({ items, dir, manifest, local, fetch, signal, onProgress, concurrency }) {
+  const have = new Map();
+  for await (const [name, h] of dir.entries()) if (h.kind !== 'directory') have.set(name, h);
+  const out = { total: items.length, present: 0, copied: 0, ok: [], failed: [], stopped: '' };
+  let done = 0, next = 0, noNet = 0;
+  const tell = () => { if (onProgress) onProgress({ done, total: items.length, copied: out.copied, failed: out.failed.length }); };
+  const sizeOf = async (h) => (typeof h.size === 'number' ? h.size : (await h.getFile()).size);
+  const one = async (it) => {
+    const file = fitName(it.key), old = have.get(file);
+    const known = manifest && manifest.get(it.key);
+    const want = known ? known.size : Number(it.meta.size) || 0;
+    const size = old ? await sizeOf(old).catch(() => -1) : -1;
+    if (size >= 0 && (known ? size === want : size > 0 && (!want || size === want))) { out.present++; return; }
+    let src = await local(it.meta, it.note);
+    if (src && want && src.size !== want) src = null;   // half a file on this device: ask the server
+    if (!src) src = await fetch(it.meta, it.note);
+    if (!src) throw new Error('not on this device or the server');
+    if (known && src.size !== want) throw new Error('arrived incomplete');
+    if (size === src.size) { out.present++; return; }   // the note's size was the wrong one
+    let writable = null;
+    try {
+      const h = await dir.getFileHandle(file, { create: true });
+      writable = await h.createWritable();
+      await writable.write(src);
+      await writable.close();
+      writable = null;
+      if (!h.atomic && (await h.getFile()).size !== src.size) throw new Error('was not written completely');
+    } catch (e) {
+      if (writable && writable.abort) await writable.abort().catch(() => {});
+      if (!old) await dir.removeEntry(file).catch(() => {});
+      const err = typeof e === 'string' ? new Error(e) : e;   // the desktop app's commands reject with text
+      err.writing = true;
+      throw err;
+    }
+    out.copied++;
+  };
+  const worker = async () => {
+    while (next < items.length && !out.stopped && !(signal && signal.aborted)) {
+      const it = items[next++];
+      try { await one(it); out.ok.push(it.key); noNet = 0; }
+      catch (e) {
+        if (signal && signal.aborted) return;
+        let why = String((e && e.message) || e);
+        if (e && e.writing) { out.stopped = fatal(e); why = 'could not be written: ' + why; }
+        out.failed.push({ key: it.key, name: it.meta.name, why });
+        if (e && e.network && ++noNet >= 8) out.stopped = 'the sync server cannot be reached';
+      }
+      done++; tell();
+    }
+  };
+  tell();
+  await Promise.all(Array.from({ length: concurrency || 4 }, worker));
+  if (signal && signal.aborted) out.stopped = 'stopped';
+  return out;
 }
 
 /* ---------- the panel ---------- */
@@ -351,7 +485,7 @@ function folderSource(list) {
   const dated = snaps.filter((f) => SNAP.test(f.name));
   return {
     snapshots: (dated.length ? dated : snaps).map((f) => ({ name: f.name, read: () => f.text() })),
-    getFile: async (key) => files.get(key) || null
+    getFile: async (key) => files.get(key) || files.get(fitName(key)) || null
   };
 }
 
@@ -424,7 +558,9 @@ function mountPanel(card, env, file) {
       const head = new Uint8Array(await f.slice(0, 2).arrayBuffer());
       const isZip = /\.zip$/i.test(f.name) || (head[0] === 0x50 && head[1] === 0x4b);
       const here = env.connected();
-      show(isZip ? await loadZip(new Uint8Array(await f.arrayBuffer()), f.name) : loadJson(await f.text(), f.name, here && here.getFile));
+      const t = turn;
+      const progress = (p) => { if (t === turn) st.textContent = 'Checking file ' + p.done.toLocaleString('en-US') + ' of ' + p.total.toLocaleString('en-US') + '…'; };
+      show(isZip ? await loadZip(f, f.name, progress) : loadJson(await f.text(), f.name, here && here.getFile));
     } catch (e) { fail(e); }
   };
 
@@ -448,5 +584,5 @@ function mountPanel(card, env, file) {
   else { const c = env.connected(); if (c) c.snapshots().then((snapshots) => { if (snapshots.length && !source && !turn) list({ snapshots, getFile: c.getFile }); }); }
 }
 
-root.NoetRestore = { SNAP, MANIFEST, Damaged, wrap, parseSnapshot, loadZip, loadJson, folderSource, plan, apply, merge, zip, build, mountPanel };
+root.NoetRestore = { SNAP, MANIFEST, Damaged, wrap, parseSnapshot, loadZip, loadJson, folderSource, plan, apply, merge, zipWriter, build, attachmentList, copyAttachments, fitName, mountPanel };
 })(typeof self !== 'undefined' ? self : globalThis);

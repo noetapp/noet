@@ -30,12 +30,13 @@
   const u32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
 
   let _crcT = null;
-  function crc32(b) {
+  /* `prev` carries on a checksum over the next piece of the same data */
+  function crc32(b, prev) {
     if (!_crcT) {
       _crcT = new Uint32Array(256);
       for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; _crcT[n] = c >>> 0; }
     }
-    let c = 0xFFFFFFFF;
+    let c = ((prev || 0) ^ 0xFFFFFFFF) >>> 0;
     for (let i = 0; i < b.length; i++) c = _crcT[(c ^ b[i]) & 255] ^ (c >>> 8);
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
@@ -160,5 +161,69 @@
     return { files, failed };
   }
 
-  return { entries, read, readAll, crc32, junk };
+  /* ---- archives too big to hold in memory (Export all of a large library) ---- */
+
+  /* a Blob's size and checksum, read a piece at a time */
+  async function crcOfBlob(blob) {
+    const r = blob.stream().getReader();
+    let crc = 0, size = 0;
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) return { crc, size };
+      crc = crc32(value, crc); size += value.length;
+    }
+  }
+
+  const u64 = (b, i) => u32(b, i) + u32(b, i + 4) * 0x100000000;
+
+  /* a zip as a Blob/File (ZIP64 too): only its directory is read now; -> [{ name, size, dir,
+     blob() }] where blob() is a slice of the archive (stored) or the inflated bytes */
+  async function openBlob(file) {
+    const at = async (from, n) => new Uint8Array(await file.slice(from, from + n).arrayBuffer());
+    const tailFrom = Math.max(0, file.size - (22 + 0xFFFF));
+    const tail = await at(tailFrom, file.size - tailFrom);
+    const end = findEnd(tail);
+    if (end < 0) throw new Error('not a zip');
+    let count = u16(tail, end + 10), cdSize = u32(tail, end + 12), cdOff = u32(tail, end + 16);
+    if (count === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF) {
+      const loc = await at(tailFrom + end - 20, 20);
+      if (loc.length < 20 || u32(loc, 0) !== 0x07064b50) throw new Error('not a zip');
+      const rec = await at(u64(loc, 8), 56);
+      if (rec.length < 56 || u32(rec, 0) !== 0x06064b50) throw new Error('not a zip');
+      count = u64(rec, 32); cdSize = u64(rec, 40); cdOff = u64(rec, 48);
+    }
+    if (cdOff + cdSize > file.size) throw new Error('not a zip');
+    const cd = await at(cdOff, cdSize), out = [];
+    for (let i = 0; out.length < count; ) {
+      if (i + 46 > cd.length || u32(cd, i) !== SIG_CENTRAL) throw new Error('not a zip');
+      const flags = u16(cd, i + 8), method = u16(cd, i + 10), crc = u32(cd, i + 16);
+      let csize = u32(cd, i + 20), size = u32(cd, i + 24), offset = u32(cd, i + 42);
+      const nlen = u16(cd, i + 28), elen = u16(cd, i + 30), clen = u16(cd, i + 32);
+      const name = decodeName(cd.subarray(i + 46, i + 46 + nlen));
+      for (let x = i + 46 + nlen; x + 4 <= i + 46 + nlen + elen; x += 4 + u16(cd, x + 2)) {
+        if (u16(cd, x) !== 1) continue;
+        let p = x + 4;   // only the fields that overflowed are present, in this order
+        if (size === 0xFFFFFFFF) { size = u64(cd, p); p += 8; }
+        if (csize === 0xFFFFFFFF) { csize = u64(cd, p); p += 8; }
+        if (offset === 0xFFFFFFFF) offset = u64(cd, p);
+      }
+      out.push({ name, size, crc, dir: /\/$/.test(name), blob: async () => {
+        if (flags & 1) throw new Error(name + ' is encrypted');
+        const h = await at(offset, 30);
+        if (h.length < 30 || u32(h, 0) !== SIG_LOCAL) throw new Error(name + ' is damaged');
+        const from = offset + 30 + u16(h, 26) + u16(h, 28);
+        if (from + csize > file.size) throw new Error(name + ' is cut short');
+        const raw = file.slice(from, from + csize);
+        if (method === 0) return raw;
+        if (method !== 8 || typeof DecompressionStream === 'undefined') throw new Error(name + ' uses a compression this browser cannot read');
+        const data = await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+        if (data.size !== size) throw new Error(name + ' is damaged');
+        return data;
+      } });
+      i += 46 + nlen + elen + clen;
+    }
+    return out;
+  }
+
+  return { entries, read, readAll, openBlob, crcOfBlob, crc32, junk };
 });

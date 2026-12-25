@@ -2937,7 +2937,8 @@ class Component extends DCLogic {
   xWorkCode = (e) => { this.fromSettings(e); window.__noetExtras && window.__noetExtras.openPanel('workcode'); };
   exportAll = () => {
     const enc = new TextEncoder();
-    const files = this.state.notes.map((n, i) => {
+    // made only once the save dialog has opened (it must follow the click at once)
+    const files = () => this.state.notes.map((n, i) => {
       const folder = (this.state.folders.find(f => f.id === n.folder) || {}).name;
       return { name: (folder ? this.slug(folder) + '/' : '') + this.slug(n.title) + '-' + (i + 1) + '.md', data: enc.encode(this.toMd(n)) };
     });
@@ -2964,6 +2965,10 @@ class Component extends DCLogic {
       if (/\.zip$/i.test(f.name)) {
         const dec = new TextDecoder();
         let got;
+        // an Export all zip goes to Restore before anything reads it whole (it can be gigabytes)
+        if (window.__noetExtras && await window.NoetZip.openBlob(f).then((l) => l.some((x) => leafOf(x.name) === window.NoetRestore.MANIFEST), () => false)) {
+          e.target.value = ''; this.setState({ settingsOpen: false }); window.__noetExtras.restoreFile(f); return;
+        }
         try { got = await window.NoetZip.readAll(new Uint8Array(await f.arrayBuffer())); }
         catch (err) { left.push({ name: f.name, why: (err && err.message === 'not a zip') ? 'not a zip noet can read' : ((err && err.message) || 'unreadable') }); continue; }
         // an Export all zip goes to Restore: exact contents, attachments, and no second copies

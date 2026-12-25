@@ -111,6 +111,9 @@ async function profile(engine, { picker, desktop } = {}) {
   await ctx.route('**/*', (route) => (/^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(base) ? route.continue() : route.abort()));
   /* picker: true = a browser with a folder picker (its folder lives in the private filesystem);
      false = one without (Safari) */
+  /* Export all here goes to the browser's downloads (the save dialog cannot be driven;
+     tests/web/backup-scale.mjs covers it) */
+  await ctx.addInitScript(() => { delete window.showSaveFilePicker; });
   await ctx.addInitScript((has) => {
     if (has === undefined) return;
     if (!has) { delete window.showDirectoryPicker; return; }

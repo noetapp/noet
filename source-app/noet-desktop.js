@@ -66,8 +66,10 @@
      (attachments in files/, dated snapshots in backups/) works on it unchanged. Only the
      system dialog sets which folder it is. */
   function subFolder(dir) {
-    const fileHandle = (name, mtime) => ({
-      kind: 'file', name,
+    /* size: from the listing, so a whole-library check never reads the files. atomic: Rust writes
+       beside and renames, so a file is whole or not there */
+    const fileHandle = (name, mtime, size) => ({
+      kind: 'file', name, size, atomic: true,
       getFile: async () => new File([await call('folder_read', { dir, file: name })], name, { lastModified: mtime || Date.now() }),
       createWritable: async () => {
         const parts = [];
@@ -78,11 +80,12 @@
     return {
       kind: 'directory', name: dir,
       async getFileHandle(name, opts) {
+        if (opts && opts.create) return fileHandle(name);
         const found = (await list()).find((e) => e.name === name);
-        if (!found && !(opts && opts.create)) throw new DOMException('No such file: ' + name, 'NotFoundError');
-        return fileHandle(name, found && found.mtime);
+        if (!found) throw new DOMException('No such file: ' + name, 'NotFoundError');
+        return fileHandle(name, found.mtime, found.size);
       },
-      async *entries() { for (const e of await list()) yield [e.name, fileHandle(e.name, e.mtime)]; },
+      async *entries() { for (const e of await list()) yield [e.name, fileHandle(e.name, e.mtime, e.size)]; },
       removeEntry: (name) => call('folder_remove', { dir, file: name })
     };
   }

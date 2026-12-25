@@ -375,7 +375,7 @@ const Backups = {
       const lw = await (await dir.getFileHandle('noet-notes-live.json', { create: true })).createWritable();
       await lw.write(wrapper); await lw.close();
       await this.prune(dir);
-      await this.copyFiles();
+      this.copyFiles(manual);   // not awaited: gigabytes of attachments must never hold up the next snapshot
       this.lastAt = Date.now();
       UI.render();
       if (manual) UI.toast('Backup written: ' + name);
@@ -408,28 +408,8 @@ const Backups = {
     }
     return sorted.filter((f) => !keep.has(f));
   },
-  /* a backup folder holds the attachments too: ones added before it was connected are only in
-     browser storage until copied here. Copies what is missing, never overwrites. */
-  async copyFiles() {
-    if (FS.mode !== 'native') return;   // the browser-storage fallback is not a second copy of anything
-    const dir = await FS.dir('files', true);
-    if (!dir) return;
-    const have = new Set();
-    for await (const [name] of dir.entries()) have.add(name);
-    for (const n of liveNotes() || []) {
-      for (const a of n.attachments || []) {
-        const key = a.id + '__' + a.name;
-        if (have.has(key)) continue;
-        have.add(key);
-        const file = await Attach.readLocal(a);
-        if (!file) continue;
-        try {
-          const w = await (await dir.getFileHandle(key, { create: true })).createWritable();
-          await w.write(file); await w.close();
-        } catch (e) { console.warn('noet: backup copy of ' + a.name + ' failed', e); }
-      }
-    }
-  },
+  /* a backup folder holds the attachments too, every one of them: see AttBackup */
+  copyFiles(manual) { return AttBackup.start(manual); },
   // iOS (plan §12): same wrapper + names + retention, written to
   // Documents/noet-backups/ so they show in the Files app ("On My iPhone › noet").
   async runNative(manual) {
@@ -449,6 +429,157 @@ const Backups = {
       if (manual) UI.toast('Backup failed: ' + ((e && e.message) || e), true);
       return false;
     } finally { this.running = false; }
+  }
+};
+
+/* The backup folder's files/: EVERY attachment, fetched from the server when this device does
+   not hold it (cloud sync downloads lazily, so most are not here). One run at a time, across
+   windows too; it says where it is, and what it could not copy and why. A run that is cut off
+   (tab closed, Stop, no network) is finished by the next: a file counts only at its full size.
+   Never deletes from the folder. */
+const RETRY_AFTER = 10 * 60 * 1000;   // an automatic run does not re-ask for what just failed
+const AttBackup = {
+  running: null, again: false, manual: false, paused: false, ctl: null, card: null,
+  root: null, ok: new Set(), failed: new Map(), line: '', said: '',
+  /* signed in (again): what failed for want of the server is worth asking for now */
+  wake() { this.failed.clear(); if (FS.status === 'ok') Backups.schedule(); },
+  start(manual) {
+    // the browser-storage fallback is not a second copy of anything
+    if (FS.mode !== 'native' || FS.status !== 'ok') return Promise.resolve(null);
+    if (manual) { this.manual = true; this.paused = false; }
+    if (this.paused) return Promise.resolve(null);
+    if (this.running) { this.again = true; return this.running; }
+    this.running = this.loop().finally(() => { this.running = null; });
+    return this.running;
+  },
+  async loop() {
+    let r = null;
+    do {
+      this.again = false;
+      const manual = this.manual;
+      this.manual = false;
+      try { r = await this.locked(manual); }
+      catch (e) {
+        console.error('noet: attachment backup failed', e);
+        this.say('Attachments could not be copied to the backup folder: ' + ((e && e.message) || e));
+        if (this.card) this.card.finish(this.line, { bad: true }); else UI.toast(this.line, true, 10000);
+        this.card = null;
+        return null;
+      }
+    } while (this.again && !this.paused);
+    return r;
+  },
+  locked(manual) {
+    if (!navigator.locks) return this.pass(manual);
+    return navigator.locks.request('noet-attachment-backup', { ifAvailable: true }, (lock) => {
+      if (lock) return this.pass(manual);
+      if (manual) UI.toast('Another noet window is already copying the attachments.');
+      return null;
+    });
+  },
+  say(line) { this.line = line; this.paint(); },
+  paint() { const el = document.getElementById('__x-fatt'); if (el) el.textContent = this.line; },
+  async pass(manual) {
+    await storeReady();
+    await Attach.importFolder();   // first, or it would copy what this run writes into browser storage
+    for (let i = 0; i < 100 && cloudConfigured() && !Cloud.settled; i++) await new Promise((r) => setTimeout(r, 100));
+    if (this.root !== FS.root || manual) { this.root = FS.root; this.ok.clear(); this.failed.clear(); }
+    const R = window.NoetRestore, all = R.attachmentList(liveNotes() || []), now = Date.now();
+    const todo = all.filter((it) => !this.ok.has(it.key) && !(this.failed.has(it.key) && now - this.failed.get(it.key).at < RETRY_AFTER));
+    let stopped = '';
+    if (todo.length) {
+      const dir = await FS.dir('files', true);
+      if (!dir) throw new Error('the folder has no files/ sub-folder and one cannot be made');
+      let manifest = null;   // the server's sizes: what "complete" is measured against
+      if (Cloud.on()) {
+        try { manifest = new Map(((await Cloud.api('/atts/manifest')).files || []).map((f) => [f.file, f])); }
+        catch (e) { console.warn('noet: no attachment list from the server', e); }
+      }
+      const ctl = this.ctl = new AbortController();
+      if (!this.card && (manual || todo.length > 20)) {
+        this.card = Job.open('Copying attachments to the backup folder', { label: 'Stop', run: () => { this.paused = true; this.ctl.abort(); } });
+      }
+      const base = all.length - todo.length;
+      const r = await R.copyAttachments({
+        items: todo, dir, manifest, signal: ctl.signal,
+        local: async (meta) => (await Attach.readLocal(meta, { noFolder: true })) || Cloud.held[meta.id] || null,
+        fetch: (meta, note) => fetchBytes(meta, note, ctl.signal),
+        onProgress: (p) => {
+          const text = (base + p.done).toLocaleString('en-US') + ' of ' + all.length.toLocaleString('en-US') + ' attachments';
+          this.say('Copying: ' + text);
+          if (this.card) this.card.line(text, base + p.done, all.length);
+        }
+      });
+      for (const key of r.ok) { this.ok.add(key); this.failed.delete(key); }
+      for (const f of r.failed) this.failed.set(f.key, { name: f.name, why: f.why, at: Date.now() });
+      stopped = r.stopped;
+    }
+    this.report(all, stopped, manual);
+    return { total: all.length, there: all.filter((it) => this.ok.has(it.key)).length, failed: all.filter((it) => this.failed.has(it.key)).length, stopped };
+  },
+  report(all, stopped, manual) {
+    const n = (x) => x.toLocaleString('en-US');
+    const there = all.filter((it) => this.ok.has(it.key)).length;
+    const bad = all.filter((it) => this.failed.has(it.key)).map((it) => this.failed.get(it.key));
+    let text = !all.length ? '' : there === all.length ? 'All ' + n(all.length) + ' attachments are in the backup folder.'
+      : n(there) + ' of ' + n(all.length) + ' attachments are in the backup folder.';
+    if (bad.length) text += ' ' + n(bad.length) + ' could not be copied: ' + whyList(bad) + '.';
+    if (stopped) text += ' ' + (stopped === 'stopped' ? 'Stopped.' : 'Stopped: ' + stopped + '.') + ' "Back up now" carries on.';
+    this.say(text);
+    const trouble = !!(bad.length || (stopped && stopped !== 'stopped'));
+    const sign = trouble ? stopped + '|' + bad.map((f) => f.name + f.why).sort().join('|') : '';
+    if (this.card) this.card.finish(text, { bad: trouble, autoClose: !trouble });
+    else if (trouble && (manual || sign !== this.said)) UI.toast(text, true, 15000);
+    this.card = null;
+    this.said = sign;
+  }
+};
+
+/* "7 not on this device or the server (a.png, b.png); 2 ..." */
+function whyList(failed) {
+  const by = new Map();
+  for (const f of failed) by.set(f.why, (by.get(f.why) || []).concat(f.name));
+  return Array.from(by).slice(0, 4).map(([why, names]) => names.length.toLocaleString('en-US') + ' ' + why + ' (' +
+    names.slice(0, 3).join(', ') + (names.length > 3 ? ', …' : '') + ')').join('; ');
+}
+
+/* a long job's card: what it is doing, how far it is, and a way to stop it */
+const Job = {
+  open(title, cancel) {
+    let box = document.getElementById('__x-jobs');
+    if (!box) { box = document.createElement('div'); box.id = '__x-jobs'; document.body.appendChild(box); }
+    const el = document.createElement('div');
+    el.className = 'job';
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<div class="t"></div><div class="d"></div><progress></progress><div class="row"></div>';
+    el.querySelector('.t').textContent = title;
+    box.appendChild(el);
+    const row = el.querySelector('.row'), bar = el.querySelector('progress'), d = el.querySelector('.d');
+    let closed = null, timer = null;
+    const button = (label, run) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; b.onclick = run; row.appendChild(b);
+      return b;
+    };
+    const close = () => { clearTimeout(timer); el.remove(); if (closed) { const f = closed; closed = null; f(); } };
+    if (cancel) button(cancel.label, cancel.run);
+    return {
+      el, close,
+      line(text, done, total) { d.textContent = text; if (total) { bar.max = total; bar.value = done; } else bar.removeAttribute('value'); },
+      finish(text, o) {
+        const opt = o || {};
+        d.textContent = text; bar.remove(); row.textContent = '';
+        el.classList.add('done'); if (opt.bad) el.classList.add('bad');
+        closed = opt.onClose || null;
+        for (const a of opt.actions || []) {
+          if (!a.href) { button(a.label, a.run); continue; }
+          const link = document.createElement('a');
+          link.href = a.href; link.download = a.download; link.textContent = a.label; row.appendChild(link);
+        }
+        button('Close', close);
+        if (opt.autoClose) timer = setTimeout(close, 8000);
+      }
+    };
   }
 };
 
@@ -879,7 +1010,9 @@ const Attach = {
     } catch (e) { if (!ok) UI.toast('Could not write file: ' + e.message, true); }
     return ok;
   },
-  async readLocal(meta) {
+  /* noFolder: only what this browser holds, not the backup folder's copy. noCache: do not copy a
+     folder hit into IndexedDB (a whole-library job would copy gigabytes) */
+  async readLocal(meta, o) {
     if (mirror()) return mirror().read(meta);
     const key = meta.id + '__' + meta.name;
     const st = durableStore();
@@ -889,10 +1022,12 @@ const Attach = {
         if (r && r.blob) return new File([r.blob], meta.name, { type: r.type || meta.type || '' });
       } catch (e) { console.error('noet: attachment read from IndexedDB failed', e); }
     }
+    if (o && o.noFolder) return null;
     try {
       const dir = await FS.dir('files', false);
       if (!dir) return null;
-      const f = await (await dir.getFileHandle(key)).getFile();
+      const f = await (await dir.getFileHandle(window.NoetRestore.fitName(meta.id + '__' + Attach.safeName(meta.name)))).getFile();
+      if (o && o.noCache) return f;
       // a folder hit is copied into IndexedDB lazily (then it renders without the folder)
       const w = idbStore();
       if (w) w.execSet([{ t: 'attPut', file: key, blob: f, size: f.size, type: f.type || '', at: Date.now() }]).catch((e) => console.error('noet: lazy attachment copy failed', e));
@@ -921,26 +1056,30 @@ const Attach = {
   },
   /* one-time, resumable: copy the connected folder's files/* into IndexedDB so attachments
      render even when the folder is later disconnected. Best-effort; kv.att_import_done. */
-  async importFolder() {
+  importFolder() {
+    if (!this._importing) this._importing = this.runImport().finally(() => { this._importing = null; });
+    return this._importing;
+  },
+  async runImport() {
     const st = idbStore();
-    if (!st || FS.status !== 'ok' || this._importing) return;
-    this._importing = true;
+    if (!st || FS.status !== 'ok') return;
     try {
       if (await st.kvGet('att_import_done')) return;
       const dir = await FS.dir('files', false);
-      if (!dir) return;
+      /* no files/ yet: nothing to bring in, ever. Left open, the next start would copy the whole
+         backup the folder is about to receive back into browser storage */
       const have = new Set(await st.attKeys());
       let n = 0;
-      for await (const [name, h] of dir.entries()) {
+      for await (const [name, h] of dir ? dir.entries() : []) {
         if (h.kind !== 'file' || have.has(name)) continue;
         const f = await h.getFile();
+        if (!f.size) continue;   // what a cut-off write leaves
         await st.execSet([{ t: 'attPut', file: name, blob: f, size: f.size, type: f.type || '', at: Date.now() }]);
         n++;
       }
       await st.execSet([{ t: 'kvPut', k: 'att_import_done', v: JSON.stringify({ at: Date.now(), n }) }]);
       if (n) console.info('noet: copied ' + n + ' attachment(s) from the folder into browser storage');
     } catch (e) { console.error('noet: attachment import paused (resumes next start)', e); }
-    finally { this._importing = false; }
   },
   async open(meta) {
     const M = mirror();
@@ -2202,6 +2341,15 @@ const UI = {
       /* ---- toasts: the bubble's ink, centred on the sheet on the desk (--tk-toast-x, written by
          the app) and above the gutter and the docked bar (--tk-toast-bottom); on the window's
          centre while a dialog, a panel or the viewer is open, and on the phone ---- */
+      '#__x-jobs{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);z-index:140;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 32px));}',
+      '#__x-jobs:empty{display:none;}',
+      '#__x-jobs .job{box-sizing:border-box;padding:12px 14px;border-radius:11px;background:var(--bubble-bg,#11111b);color:var(--bubble-fg,#bac2de);border:1px solid var(--bubble-line,rgba(205,214,244,.13));box-shadow:var(--bubble-shadow,0 20px 40px -12px rgba(0,0,0,.75));font:13px/1.45 var(--appfont,var(--sans,-apple-system,system-ui,sans-serif));}',
+      '#__x-jobs .job.bad{border-color:var(--toast-err,#f38ba8);}',
+      '#__x-jobs .t{font-weight:600;margin-bottom:2px;}',
+      '#__x-jobs .d{overflow-wrap:anywhere;}',
+      '#__x-jobs progress{width:100%;height:6px;margin-top:8px;}',
+      '#__x-jobs .row{display:flex;justify-content:flex-end;gap:8px;margin-top:8px;}',
+      '#__x-jobs button,#__x-jobs a{font:inherit;color:inherit;background:transparent;border:1px solid var(--bubble-line,rgba(205,214,244,.3));border-radius:8px;padding:4px 12px;cursor:pointer;text-decoration:none;}',
       '#__x-toasts{position:fixed;bottom:var(--tk-toast-bottom,52px);left:var(--tk-toast-x,50%);transform:translateX(-50%);z-index:130;display:flex;flex-direction:column;gap:8px;align-items:center;width:max-content;max-width:min(560px,calc(100vw - 32px));pointer-events:none;}',
       'html.tk-compact #__x-toasts,body:has(#__x-panel) #__x-toasts,body:has(#__x-viewer) #__x-toasts,body:has(.dk-setscrim) #__x-toasts{left:50%;}',
       /* over a dialog a toast drops to the window's foot (at 120px it covered a panel's chips: an
@@ -2407,7 +2555,7 @@ const UI = {
         '<button class="b" id="__x-fdl">Share backup…</button>' +
         '<button class="b" id="__x-frestore">Restore a backup…</button></div>' +
         '<div class="st" id="__x-fbkst"></div>' +
-        '<div class="hint">Backups are dated snapshots kept for ' + KEEP_DAYS + ' days in Files › On My iPhone › noet › ' + NativeDocs.DIR + '.</div>');
+        '<div class="hint">Backups are dated snapshots of your notes, kept for ' + KEEP_DAYS + ' days in Files › On My iPhone › noet › ' + NativeDocs.DIR + '. They hold no attachments: Export all does.</div>');
       card.querySelector('#__x-frestore').onclick = () => this.panel('restore');
       const paint = async () => {
         const s = await NativeDocs.stats();
@@ -2465,10 +2613,12 @@ const UI = {
         '<button class="' + cls('fbk') + '" id="__x-fbk">Back up now</button>' +
         (FS.mode === 'fallback' ? '<button class="b" id="__x-fdl">Download backup</button>' : '') +
         '<button class="b" id="__x-frestore">Restore a backup…</button>' +
-        '</div><div class="st" id="__x-fbkst"></div></div>' +
+        '</div><div class="st" id="__x-fbkst"></div>' +
+        (FS.mode === 'fallback' ? '' : '<div class="st" id="__x-fatt" role="status"></div>') + '</div>' +
         '<span class="cap">' + Here() + '</span>' +
         '<div class="box"><div class="st" id="__x-fstore"></div></div>');
       card.querySelector('#__x-fstat').textContent = status;
+      AttBackup.paint();
       if (FS.status === 'prompt') card.querySelector('#__x-fre').style.display = '';
       card.querySelector('#__x-fpick').onclick = () => FS.pick();
       card.querySelector('#__x-frestore').onclick = () => this.panel('restore');
@@ -3110,31 +3260,160 @@ if (typeof window !== 'undefined') {
 
 const cloudConfigured = () => { const c = window.__NOET_SYNC_CONFIG || {}; return !!(c.supabaseUrl || c.serviceUrl); };
 
-/* an attachment's bytes from anywhere this copy can get them: here first, then the server */
-async function bytesFor(meta, note) {
+/* an attachment's bytes from anywhere this copy can get them: here first, then the server.
+   Throws what is wrong (.network: the server was not reached). */
+async function fetchBytes(meta, note, signal) {
   const M = mirror();
-  if (M) { const u = M.urlFor(meta); if (u) return (await fetch(u)).blob(); }
-  let file = await Attach.readLocal(meta);
-  if (!file && Cloud.held[meta.id]) file = Cloud.held[meta.id];
-  if (!file && Cloud.on()) { try { file = await Cloud.fetchAtt(meta); } catch (e) {} }
-  if (!file && Sync.on() && note.id === CLIP_ID) { try { file = await Sync.fetchAttachment(meta); } catch (e) {} }
-  return file || null;
+  if (M) { const u = M.urlFor(meta); if (u) return (await fetch(u, { signal })).blob(); }
+  /* a copy of the wrong size (a write that was cut off) is used only when there is no other */
+  const fits = (f) => !!f && (!meta.size || f.size === meta.size);
+  const here = M ? Cloud.held[meta.id] : (await Attach.readLocal(meta, { noFolder: true })) || Cloud.held[meta.id];
+  if (fits(here)) return here;
+  const kept = M ? null : await Attach.readLocal(meta, { noCache: true });   // the backup folder's
+  if (fits(kept)) return kept;
+  const odd = here || kept;
+  let file = null;
+  let why = cloudConfigured() && !Cloud.on() ? 'not on this device, and sync is signed out' : 'not on this device', network = false;
+  if (Cloud.on()) {
+    for (let attempt = 1; ; attempt++) {
+      try { return await Cloud.fetchAtt(meta, signal); }
+      catch (e) {
+        if (signal && signal.aborted) throw e;
+        network = !e.status;
+        if (e.status === 404) { if (odd) return odd; why = 'not on this device or the server'; break; }
+        why = 'could not be downloaded (' + (e.status ? 'server error ' + e.status : 'no connection') + ')';
+        if (attempt >= 3) break;
+        await new Promise((r) => setTimeout(r, attempt * 700));
+      }
+    }
+  } else if (odd) return odd;   // no server to ask: the only copy there is
+  if (Sync.on() && note.id === CLIP_ID) { try { file = await Sync.fetchAttachment(meta); if (file) return file; } catch (e) {} }
+  const err = new Error(why);
+  err.network = network;
+  throw err;
+}
+const bytesFor = (meta, note) => fetchBytes(meta, note).catch(() => null);
+
+/* where Export all writes: a file the person picks (written as it goes, so 3 GB never sits in
+   memory), the Files app on the iPhone, else the browser's downloads. null = they backed out.
+   -> { write(piece), close() -> { text, actions, onClose }, abort() } */
+async function exportSink(name) {
+  const native = NativeDocs.on();
+  if (!native && window.showSaveFilePicker) {
+    try {
+      // first thing after the click: the picker needs it
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Zip archive', accept: { 'application/zip': ['.zip'] } }] });
+      const w = await h.createWritable();
+      return {
+        write: (p) => w.write(p),
+        close: async () => { await w.close(); return { text: 'Saved as ' + h.name + ', where you chose.' }; },
+        // never delete the picked file: it may have been there before (an empty leftover is harmless)
+        abort: () => w.abort().catch(() => {})
+      };
+    } catch (e) {
+      if (e && e.name === 'AbortError') return null;
+      console.warn('noet: no save dialog, using a download', e);
+    }
+  }
+  if (native) return nativeSink(name);
+  const parts = [];
+  return {
+    write: async (p) => { parts.push(p); },
+    close: async () => {
+      const url = URL.createObjectURL(new Blob(parts, { type: 'application/zip' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      // the URL lives until the card is closed: revoking it early can cut a large download short
+      return {
+        text: name + (isDesktop() ? ' is going to your Downloads folder.' : ' is going to this browser\'s downloads.'),
+        actions: [{ label: 'Download again', href: url, download: name }],
+        onClose: () => setTimeout(() => URL.revokeObjectURL(url), 60000)
+      };
+    },
+    abort: async () => {}
+  };
 }
 
+/* iPhone: a web view cannot download a file, so it is written into the app's Files folder */
+function nativeSink(name) {
+  /* written as .part and renamed to a name not in use, so a cancelled or failed export never
+     truncates or removes an earlier good one */
+  const fsx = NativeDocs.fs(), path = 'noet-exports/' + name + '.part', SLICE = 3 * 1048576;   // a multiple of 3: whole base64 quads
+  let pending = [], size = 0, started = false;
+  const flush = async (all) => {
+    while (size >= SLICE || (all && size)) {
+      const joined = new Blob(pending), rest = joined.slice(SLICE);
+      const data = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, ''));
+        r.onerror = () => rej(r.error);
+        r.readAsDataURL(joined.slice(0, SLICE));
+      });
+      if (started) await fsx.appendFile({ path, data, directory: 'DOCUMENTS' });
+      else await fsx.writeFile({ path, data, directory: 'DOCUMENTS', recursive: true });
+      started = true;
+      pending = [rest]; size = rest.size;
+    }
+  };
+  return {
+    write: async (p) => { pending.push(p); size += p.size === undefined ? p.length : p.size; await flush(false); },
+    close: async () => {
+      await flush(true);
+      const taken = async (p) => { try { await fsx.stat({ path: p, directory: 'DOCUMENTS' }); return true; } catch (e) { return false; } };
+      let as = name;
+      for (let i = 2; await taken('noet-exports/' + as); i++) as = name.replace(/(\.zip)?$/, ' (' + i + ')$1');
+      const to = 'noet-exports/' + as;
+      await fsx.rename({ from: path, to, directory: 'DOCUMENTS', toDirectory: 'DOCUMENTS' });
+      const uri = (await fsx.getUri({ path: to, directory: 'DOCUMENTS' })).uri, Share = window.Capacitor.Plugins.Share;
+      return {
+        text: 'Saved in Files › On My iPhone › noet › ' + to + '.',
+        actions: Share ? [{ label: 'Share…', run: () => Share.share({ title: as, files: [uri] }).catch(() => {}) }] : []
+      };
+    },
+    abort: async () => { if (started) await fsx.deleteFile({ path, directory: 'DOCUMENTS' }).catch(() => {}); }
+  };
+}
+
+let exporting = false;
+const stayOpen = (e) => { e.preventDefault(); e.returnValue = ''; };
+/* docs: the readable .md files, or a function making them (after the save dialog) */
 async function exportAll(docs) {
   const app = window.__noetApp;
   if (!app) return;
-  app.flushEditor();
-  await new Promise((r) => app.setState({}, r));
-  const s = app.state;
+  if (exporting) { UI.toast('An export is already running.'); return; }
+  exporting = true;
   const name = 'notes-' + new Date().toISOString().slice(0, 10) + '.zip';
+  const ctl = new AbortController();
+  const card = Job.open('Export all', { label: 'Cancel', run: () => ctl.abort() });
+  card.line('Preparing…');
+  let sink = null;
   try {
-    const r = await window.NoetRestore.build({ notes: s.notes, folders: s.folders, favOrder: s.favOrder || [] }, docs, bytesFor, $fmt.captured());
-    app.dl(r.blob, name);
-    if (r.missing.length) UI.toast(r.missing.length + (r.missing.length === 1 ? ' attachment could not be read and is' : ' attachments could not be read and are') + ' not in this export: ' + r.missing.slice(0, 4).join(', '), true, 12000);
+    sink = await exportSink(name);
+    if (!sink) { card.close(); return; }
+    window.addEventListener('beforeunload', stayOpen);
+    app.flushEditor();
+    await new Promise((r) => app.setState({}, r));
+    await new Promise((r) => setTimeout(r, 30));   // let the card paint first
+    const s = app.state;
+    const r = await window.NoetRestore.build({ notes: s.notes, folders: s.folders, favOrder: s.favOrder || [] },
+      typeof docs === 'function' ? docs() : docs, (meta, note) => fetchBytes(meta, note, ctl.signal), $fmt.captured(), {
+        write: (p) => sink.write(p), signal: ctl.signal,
+        onProgress: (p) => card.line(p.total ? p.done.toLocaleString('en-US') + ' of ' + p.total.toLocaleString('en-US') + ' attachments' : 'Writing…', p.done, p.total)
+      });
+    card.line('Finishing the file…');
+    const end = await sink.close();
+    const missing = r.why.length ? ' ' + r.why.length.toLocaleString('en-US') + ' attachment' + (r.why.length === 1 ? ' is' : 's are') + ' NOT in it: ' + whyList(r.why) + '.' : '';
+    card.finish(end.text + missing, { bad: !!missing, actions: end.actions, onClose: end.onClose });
   } catch (e) {
-    console.error('noet: export failed', e);
-    UI.toast('Export failed: ' + ((e && e.message) || e), true, 10000);
+    if (sink) await sink.abort().catch(() => {});
+    if (ctl.signal.aborted) card.finish('Export cancelled. No file was written.', { autoClose: true });
+    else {
+      console.error('noet: export failed', e);
+      card.finish('Export failed: ' + ((e && e.message) || e), { bad: true });
+    }
+  } finally {
+    exporting = false;
+    window.removeEventListener('beforeunload', stayOpen);
   }
 }
 
@@ -3169,7 +3448,7 @@ function restoreEnv() {
         if (dir) for await (const [name, h] of dir.entries()) if (window.NoetRestore.SNAP.test(name)) out.push({ name, read: async () => (await h.getFile()).text() });
         return out;
       },
-      getFile: async (key) => { try { return await (await (await FS.dir('files', false)).getFileHandle(key)).getFile(); } catch (e) { return null; } }
+      getFile: async (key) => { try { return await (await (await FS.dir('files', false)).getFileHandle(window.NoetRestore.fitName(key))).getFile(); } catch (e) { return null; } }
     }),
     done: (r, text) => {
       UI.toast(text, r.missing > 0, 8000);
@@ -3467,6 +3746,7 @@ const Cloud = {
       this.state = 'ok'; this.err = '';
       try { this.engine = this.makeEngine(); this.engine.start(); }
       catch (e) { this.state = 'err'; this.err = e.message; }
+      AttBackup.wake();   // attachments that waited for a sign-in
     } else {
       this.state = 'off';
     }
@@ -3740,11 +4020,11 @@ const Cloud = {
     }
     return false;
   },
-  async fetchAtt(a) {
+  async fetchAtt(a, signal) {
     const r = await tfetch(this.svc() + '/att?id=' + encodeURIComponent(a.id) + '&name=' + encodeURIComponent(a.name), {
-      headers: { Authorization: 'Bearer ' + this.token() }
+      headers: { Authorization: 'Bearer ' + this.token() }, signal
     });
-    if (!r.ok) throw new Error('cloud fetch failed (' + r.status + ')');
+    if (!r.ok) throw Object.assign(new Error('cloud fetch failed (' + r.status + ')'), { status: r.status });
     const blob = await r.blob();
     return new File([blob], a.name, { type: a.type || 'application/octet-stream' });
   },
@@ -4694,8 +4974,8 @@ async function transcribeForCleanup(noteId, stage) {
 
 window.__noetExtras = {
   scrubPreview,
-  FS, Backups, Sync, Attach, Viewer, UI, Cloud, AI, SyncStatus,
-  exportAll,
+  FS, Backups, AttBackup, Sync, Attach, Viewer, UI, Cloud, AI, SyncStatus,
+  exportAll, exportSink,
   /* Import was given an Export all zip: restoring it is the lossless way in */
   restoreFile: (file) => { UI._restoreFile = file; UI.panel('restore'); },
   readStateFull, storeStateCompressed, StoreHealth,
