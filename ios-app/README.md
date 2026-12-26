@@ -1,6 +1,7 @@
 # noet for iPhone and iPad
 
-A Capacitor 8 shell around `../source-app`, with no fork of the app's logic. You need a Mac, Xcode, pnpm and,
+A Capacitor 8 shell around `../source-app`, with no fork of the app's logic. You need a Mac, Xcode 26 or newer with
+an iOS simulator installed (Xcode: Settings, Components), Node.js 24 or newer, [pnpm](https://pnpm.io) and,
 for a real device, an Apple developer account.
 
 ```sh

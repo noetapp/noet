@@ -5,7 +5,7 @@
  *   node tests/release-web/check.mjs
  *
  * Needs Docker, Node 24+ and Playwright with both browsers:
- *   PLAYWRIGHT_FROM=/path/to/package.json   where to resolve playwright from (default: cwd)
+ *   PLAYWRIGHT_FROM=/path/to/package.json   where to resolve playwright from (default: tests/)
  *   NOET_RELEASE_ENGINES=chromium,webkit    default: both
  *   NOET_RELEASE_KEEP=1                     leave the container running afterwards
  */
@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const require = createRequire(process.env.PLAYWRIGHT_FROM || path.join(process.cwd(), 'package.json'));
+const require = createRequire(process.env.PLAYWRIGHT_FROM || path.join(ROOT, 'tests/package.json'));
 const pw = require('playwright');
 const ENGINES = (process.env.NOET_RELEASE_ENGINES || 'chromium,webkit').split(',');
 
@@ -223,7 +223,20 @@ async function appChecks(engine) {
       await page.waitForFunction(() => window.__noetApp && window.__noetApp.booted);
       await has(page, TITLE, 'written online');
     });
-    await check(engine + ': Export all downloads a zip', async () => {
+    await check(engine + ': Export all saves a zip', async () => {
+      // Chrome and Edge ask where to save (a system dialog a script cannot answer): stand in for the
+      // chosen file and read what the app writes to it. Other browsers download the zip.
+      if (await page.evaluate(() => !!window.showSaveFilePicker)) {
+        await page.evaluate(() => {
+          window.__saved = { parts: [], closed: false };
+          window.showSaveFilePicker = async ({ suggestedName }) => ({ name: suggestedName, createWritable: async () => ({
+            write: async (p) => { window.__saved.parts.push(p); }, close: async () => { window.__saved.closed = true; }, abort: async () => {} }) });
+          window.__noetApp.exportAll();
+        });
+        await page.waitForFunction(() => window.__saved.closed);
+        assert(await page.evaluate(async () => (await new Blob(window.__saved.parts).slice(0, 2).text()) === 'PK'), 'not a zip');
+        return;
+      }
       const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { window.__noetApp.exportAll(); })]);
       const buf = readFileSync(await dl.path());
       assert(dl.suggestedFilename().endsWith('.zip') && buf.subarray(0, 2).toString() === 'PK', 'not a zip: ' + dl.suggestedFilename());

@@ -86,7 +86,10 @@ is in Settings.
 | `docker/` | The web app and relay image |
 | `mcp/` | Agent access over MCP |
 | `cloud/`, `host/` | Optional self-run sync service and PHP relays |
-| `tests/release-web/` | The web release check: `node tests/release-web/check.mjs` |
+| `tests/release-web/` | The web release check, with Docker running: `(cd tests && npm install && npx playwright install chromium webkit)`, then `node tests/release-web/check.mjs` |
+
+The desktop layout check, `node tests/web/desk-ui.mjs`, needs the same `npm install` in `tests/` and
+`php` on your PATH (it starts the PHP relay).
 
 Read `AGENTS.md` before changing the app.
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const require = createRequire(process.env.PLAYWRIGHT_FROM || path.join(process.cwd(), 'package.json'));
+const require = createRequire(process.env.PLAYWRIGHT_FROM || new URL('../package.json', import.meta.url));
 const { chromium } = require('playwright');
 const BASE = process.env.NOET_URL;
 if (!BASE) { console.error('set NOET_URL to a running noet'); process.exit(2); }

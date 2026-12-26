@@ -22,7 +22,7 @@ done
 BUNDLE_ID=online.noet.app
 TEAM="${TEAM_ID:-}"
 SIM_NAME="${NOET_SIM_NAME:-${SIM_NAME:-noet-iPhone}}"
-SIM_RUNTIME="${SIM_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-5}"
+SIM_RUNTIME="${SIM_RUNTIME:-}"   # empty: pick_sim chooses an installed one
 SIM_TYPE="${NOET_SIM_TYPE:-${SIM_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-17}}"
 DEVICE_ID="${DEVICE_ID:-}"
 DERIVED="$HERE/build/DerivedData"
@@ -31,6 +31,24 @@ PROJ="$HERE/ios/App/App.xcodeproj"
 stage_and_sync() {
   ./scripts/stage-web.sh
   npx cap sync ios >/dev/null
+}
+
+# Prints "<runtime> <device type>": an installed iOS that can run SIM_TYPE (iPhone 17), preferring 26.5
+# (the runtime the app is tested on), else the newest. If none can, the newest with one of its own iPhones.
+pick_sim() {
+  xcrun simctl list runtimes -j | WANT_RUNTIME="$SIM_RUNTIME" WANT_TYPE="$SIM_TYPE" /usr/bin/python3 -c "
+import json,os,sys
+rt,ty=os.environ['WANT_RUNTIME'],os.environ['WANT_TYPE']
+r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and '.iOS-' in x['identifier']]
+if rt: r=[x for x in r if x['identifier']==rt]
+r.sort(key=lambda x:(x['identifier'].endswith('.iOS-26-5'),[int(n) for n in x['version'].split('.')]),reverse=True)
+phones=lambda x:[d['identifier'] for d in x.get('supportedDeviceTypes',[]) if d.get('productFamily')=='iPhone']
+for x in r:
+  if ty in phones(x): print(x['identifier'],ty); break
+else:
+  for x in r:
+    if phones(x): print(x['identifier'],phones(x)[-1]); break
+"
 }
 
 sim_udid() {
@@ -46,6 +64,8 @@ print(next((x['udid'] for x in d if x['name']=='$SIM_NAME' and x['isAvailable'])
 case "$MODE" in
   sim)
     stage_and_sync
+    read -r SIM_RUNTIME SIM_TYPE <<<"$(pick_sim)"
+    [ -n "$SIM_RUNTIME" ] || { echo "No iOS simulator is installed. Add one in Xcode: Settings, Components." >&2; exit 1; }
     UDID=$(sim_udid)
     xcrun simctl boot "$UDID" 2>/dev/null || true
     xcrun simctl bootstatus "$UDID" -b >/dev/null

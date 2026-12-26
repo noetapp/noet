@@ -4190,9 +4190,22 @@ const CHECKS = [
     const acc = await ch.element().getAttribute('accept');
     t.expect(acc === '.md,.markdown,.txt,.zip', 'Import opens the file chooser for .md / .zip (accept "' + acc + '")');
     t.expect(ch.isMultiple(), 'the Import chooser takes several files at once (a bare `multiple` reaches React as "" = false)');
-    /* Export all, Export this note: real downloads */
-    const [dlAll] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), t.click(page, '.dk-act[data-act="exportall"]', 'Export all (.zip)')]);
-    t.expect(/^notes-\d{4}-\d{2}-\d{2}\.zip$/.test(dlAll.suggestedFilename()), 'Export all downloads the zip (' + dlAll.suggestedFilename() + ')');
+    /* Export all, Export this note: real files. Chromium asks where to save Export all with a system
+       dialog a script cannot answer, so a stand-in file takes what the app writes; WebKit downloads. */
+    if (await page.evaluate(() => !!window.showSaveFilePicker)) {
+      await page.evaluate(() => {
+        window.__saved = { parts: [], name: '', closed: false };
+        window.showSaveFilePicker = async ({ suggestedName }) => { window.__saved.name = suggestedName; return { name: suggestedName, createWritable: async () => ({
+          write: async (p) => { window.__saved.parts.push(p); }, close: async () => { window.__saved.closed = true; }, abort: async () => {} }) }; };
+      });
+      await t.click(page, '.dk-act[data-act="exportall"]', 'Export all (.zip)');
+      await t.waitFor(page, () => window.__saved.closed, null, 'Export all to finish writing');
+      const all = await page.evaluate(async () => ({ name: window.__saved.name, head: await new Blob(window.__saved.parts).slice(0, 2).text() }));
+      t.expect(/^notes-\d{4}-\d{2}-\d{2}\.zip$/.test(all.name) && all.head === 'PK', 'Export all saves the zip (' + all.name + ', starts "' + all.head + '")');
+    } else {
+      const [dlAll] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), t.click(page, '.dk-act[data-act="exportall"]', 'Export all (.zip)')]);
+      t.expect(/^notes-\d{4}-\d{2}-\d{2}\.zip$/.test(dlAll.suggestedFilename()), 'Export all downloads the zip (' + dlAll.suggestedFilename() + ')');
+    }
     const [dlOne] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), t.click(page, '.dk-act[data-act="exportone"]', 'Export this note (.md)')]);
     t.expect(/^desk-note-one\.md$/i.test(dlOne.suggestedFilename()), 'Export this note downloads the open note (' + dlOne.suggestedFilename() + ')');
     /* Attach file…: the extras layer's chooser, for the open note */
