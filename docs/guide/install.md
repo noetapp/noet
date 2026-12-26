@@ -11,6 +11,50 @@
 Installers are on the [releases page](https://github.com/noetapp/noet/releases/latest). Build and start
 commands are in the [README](../../README.md#install).
 
+## Installing a downloaded app
+
+Download only from the releases page above. To be sure you have the same file, compare its SHA-256 with
+`SHA256SUMS` there.
+
+### Mac (macOS 13 or later, Apple silicon or Intel)
+
+Open `noet_<version>_universal.dmg`, drag **noet** onto **Applications** and open it from there. The app
+is signed and notarized by Apple, so macOS only asks you to confirm that you want to open something
+downloaded from the internet: click **Open**.
+
+### Windows 10 or 11 (64-bit)
+
+The installer is not code-signed yet, so your browser and Windows may each warn you.
+
+1. **Edge** may block the download: *noet_<version>_x64-setup.exe isn't commonly downloaded*. In the
+   Downloads list, choose **…** next to the file, then **Keep**. In the box that opens, click the arrow
+   next to **Delete**, then **Keep anyway**.
+2. Run the file. SmartScreen shows **Windows protected your PC**: click **More info**, then
+   **Run anyway**.
+
+It installs for your user only, and downloads Microsoft's WebView2 if the PC does not have it.
+Tested on Windows 11.
+
+### Linux (x86-64; Ubuntu 22.04, Debian 12 or newer)
+
+**Debian, Ubuntu, Mint, Zorin:** install the `.deb`. It adds noet to your app menu and fetches what it
+needs. Run this in the folder you downloaded it to (the `./` matters):
+
+```sh
+sudo apt install ./noet_<version>_amd64.deb
+```
+
+**Other distributions:** use the `.AppImage`. A downloaded file is not allowed to run, so allow it
+first, then start it:
+
+```sh
+chmod +x noet_<version>_amd64.AppImage
+./noet_<version>_amd64.AppImage
+```
+
+If the message is about FUSE or `fusermount`, install your distribution's `fuse3` package, or add
+`--appimage-extract-and-run`.
+
 ## First run
 
 noet opens with a few sample notes and is ready to write in. There is no account. It offers once to set

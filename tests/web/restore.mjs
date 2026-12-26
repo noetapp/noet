@@ -27,7 +27,7 @@ let pw, Zip;
 try { pw = require('playwright'); Zip = require(path.join(APP, 'noet-zip.js')); }
 catch (e) { console.error('harness: ' + e.message); process.exit(2); }
 
-const EXPECTED_CHECKS = 12;   // per engine; hard-coded on purpose
+const EXPECTED_CHECKS = 13;   // per engine; hard-coded on purpose
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const serve = (req, res) => {
@@ -352,6 +352,35 @@ const CHECKS = [
     const r = await p.page.evaluate(() => ({ html: window.__noetApp.state.notes.find((n) => n.id === 'evil').html, pwned: window.__pwned || 0 }));
     expect(r.pwned === 0 && !/onerror|<script|javascript:|<iframe/i.test(r.html) && /ok/.test(r.html), JSON.stringify(r));
     await p.ctx.close();
+  }],
+
+  ['Export all on a library without attachments counts its notes on screen', async (b) => {
+    const { ctx, page } = await profile(b);
+    try {
+      const out = await page.evaluate(async () => {
+        const app = window.__noetApp;
+        const html = '<p>some <b>bold</b> and <i>slanted</i> words in a line</p>'.repeat(40);
+        const notes = Array.from({ length: 2500 }, (_, i) => ({ id: 'bulk' + i, folder: null, title: 'Bulk ' + i, html, updated: 1, attachments: [] }));
+        await new Promise((r) => app.setState({ notes }, r));
+        /* one look per painted frame: a count that changes only inside a busy loop is never seen */
+        const frames = [];
+        let looking = true;
+        const look = () => {
+          const d = document.querySelector('#__x-jobs .job .d');
+          if (d && frames.at(-1) !== d.textContent) frames.push(d.textContent);
+          if (looking) requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+        app.exportAll();
+        for (let i = 0; i < 1200 && !document.querySelector('#__x-jobs .job.done'); i++) await new Promise((r) => setTimeout(r, 100));
+        looking = false;
+        return { frames, end: (document.querySelector('#__x-jobs .job.done .d') || {}).textContent || '' };
+      });
+      const counts = out.frames.map((t) => /^([\d,]+) of 2,500 notes$/.exec(t)).filter(Boolean).map((m) => Number(m[1].replace(/,/g, '')));
+      expect(counts.filter((n) => n > 0 && n < 2500).length >= 2, 'a moving note count was on screen (' + JSON.stringify(out.frames.slice(0, 12)) + ')');
+      expect(counts.every((n, i) => !i || n > counts[i - 1]), 'the count only goes up');
+      expect(/downloads/.test(out.end), 'the export finished (' + out.end + ')');
+    } finally { await ctx.close(); }
   }],
 
   ['Import of an Export all zip restores it instead of making second copies', async (b, shared) => {

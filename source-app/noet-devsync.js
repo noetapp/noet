@@ -919,12 +919,14 @@ async function render() {
     title('Sync with my other devices');
     /* what the server keeps, and for how long, is ours to promise only for our own */
     const passedOn = (mine) => 'Every device keeps its own copy of your notes, so noet works with no connection. Changes are encrypted on your device and passed on by '
-      + (mine ? 'your server, which cannot read them. How long it keeps them is set on that server.' : 'our server, which cannot read them and keeps them 30 days at most.');
-    const how = h('p', { 'data-dv': 'how' }, passedOn(false));
+      + (mine ? 'your server, which cannot read them. How long it keeps them is set on that server.'
+        : 'our server, which cannot read them and keeps them 30 days at most. If you use your own server instead (under Advanced below), they go there, and that server sets how long it keeps them.');
+    /* with nothing typed the server is this copy's default, which on a self-hosted copy is not ours */
+    const how = h('p', { 'data-dv': 'how' }, passedOn(!ours(defaults().relayUrl)));
     add(how);
     para('If you lose every device, we cannot bring your notes back. Keep backups.');
     const own = input('server', { type: 'url', placeholder: 'https://my-server.example' });
-    own.oninput = () => { how.textContent = passedOn(!!own.value.trim() && !isDefault(own.value.trim())); };
+    own.oninput = () => { how.textContent = passedOn(!ours(own.value.trim() || defaults().relayUrl)); };
     add(btn('Turn on sync', async () => {
       const url = own.value.trim() || defaults().relayUrl;
       const info = await relayInfo(url);
@@ -974,7 +976,15 @@ async function render() {
       const q = window.qrcode(0, 'M'); q.addData(text, 'Alphanumeric'); q.make();
       add(h('img', { class: 'qr', alt: 'Pairing code as a QR square', src: q.createDataURL(6, 24) }));
     }
-    add(h('p', { class: 'code', 'data-dv': 'thecode' }, text));
+    const shown = h('p', { class: 'code', 'data-dv': 'thecode' }, text);
+    add(shown, btn(d.copied ? 'Copied' : 'Copy code', async () => {
+      try { await navigator.clipboard.writeText(text); }
+      catch (e) {
+        getSelection().selectAllChildren(shown);
+        if (!document.execCommand('copy')) throw new Error('Could not copy. The code is selected: copy it from the keyboard.');
+      }
+      go('show', { copied: true });
+    }, '', 'copycode'));
     para(s.others.length ? 'Connected: ' + s.others.map((o) => o.name).join(', ') : 'Waiting for the other device…');
     add(btn('Done', () => go('status'), 'go', 'done'), err);
   } else if (name === 'trash') {

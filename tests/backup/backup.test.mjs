@@ -136,6 +136,25 @@ test('Export all streams out, reports progress and what is not in it, and restor
   assert.equal((await src.getFile('att-000009__f9.bin')).size, 42);
 });
 
+/* a library with no attachments used to show only "Preparing…" for the whole export */
+test('Export all counts the notes as it writes them, and lets the page run in between', async () => {
+  const seen = [], made = [];
+  let turns = 0;
+  const probe = setInterval(() => turns++, 1);
+  const docs = Array.from({ length: 41 }, (_, i) => ({ name: 'n' + i + '.md', clip: i === 0,
+    get data() { made.push(i); const t = Date.now(); while (Date.now() - t < 5); return enc.encode('# ' + i); } }));
+  try {
+    await R.build({ notes: [], folders: [], favOrder: [] }, docs, async () => null, '2026-01-01 00:00:00',
+      { write: async () => {}, onNotes: (p) => seen.push({ done: p.done, total: p.total, turns }) });
+  } finally { clearInterval(probe); }
+  assert.equal(made.length, 41, 'each note is converted once');
+  assert.ok(seen.length >= 4, 'the count moved (' + seen.length + ' reports)');
+  assert.deepEqual([seen[0].done, seen[0].total], [0, 40]);   // the Clipboard's .md is not a note
+  assert.deepEqual([seen.at(-1).done, seen.at(-1).total], [40, 40]);
+  assert.ok(seen.every((p, i) => !i || p.done >= seen[i - 1].done), 'it only goes up');
+  assert.ok(seen.at(-1).turns > seen[0].turns, 'timers ran while it was writing');
+});
+
 test('Export all can be cancelled', async () => {
   const ctl = new AbortController();
   await assert.rejects(exported({ signal: ctl.signal, onProgress: (p) => { if (p.done === 10) ctl.abort(); } }), { name: 'AbortError' });

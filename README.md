@@ -28,7 +28,8 @@ use it from any browser.
 **Where things stand.** Writing, folders, checklists, Trash, attachments, backups, export, device sync, the
 Docker web app and agent access work today. Installers for Mac, Windows and Linux are on the
 [releases page](https://github.com/noetapp/noet/releases/latest): the Mac one is signed and notarized, the
-Windows one is not signed yet, so SmartScreen asks before it runs. The iPhone app is built from source and
+Windows one is not signed yet, so Edge and SmartScreen ask before it downloads and runs
+([what to click](docs/guide/install.md#installing-a-downloaded-app)). The iPhone app is built from source and
 needs a Mac and Xcode: see [ios-app/](ios-app/README.md). It does device sync like the desktop apps.
 
 ## Install

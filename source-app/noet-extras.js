@@ -1185,6 +1185,48 @@ const Attach = {
       return f;
     } catch (e) { return null; }
   },
+  /* meta.local lives only in this device's notes: sync never carries it, so a note rebuilt from
+     synced state (restored from the Trash elsewhere, taken from the account service) lists files
+     whose bytes are here but unmarked. Mark them again; also what heals a library left that way. */
+  _marked: '',
+  _markTimer: null,
+  markHeldSoon(tries = 120) {
+    clearTimeout(this._markTimer);
+    this._markTimer = setTimeout(() => this.markHeld().then((ready) => { if (ready === false && tries > 0) this.markHeldSoon(tries - 1); },
+      (e) => console.error('noet: attachments on this device could not be checked', e)), 500);
+  },
+  async markHeld() {
+    const app = () => { const a = window.__noetApp; return a && a.booted && a.state && !a.state.bootError ? a : null; };
+    const lacking = () => app().state.notes.flatMap((n) => (n.attachments || []).filter((a) => !a.local));
+    if (!app()) return false;   // still opening
+    const wanted = lacking(), sig = wanted.map((a) => a.id + '__' + a.name).sort().join('\n');
+    if (sig === this._marked) return;   // already looked for exactly these
+    if (!wanted.length) { this._marked = sig; return; }
+    let has;
+    const M = mirror();
+    if (M) {
+      const D = window.__noetDevsync;
+      if (!D || !D.enabled()) return;   // account sync: the phone's own files stay unmarked
+      await M.start();
+      has = (a) => M.done.has(M.fileOf(a));
+    } else {
+      const st = durableStore();
+      if (!st || !st.attKeys) return false;   // the store is not open yet
+      const keys = new Set(await st.attKeys()), folder = new Set();
+      try {
+        const dir = await FS.dir('files', false);
+        if (dir) for await (const [name, h] of dir.entries()) if (h.kind === 'file') folder.add(name);
+      } catch (e) { /* no files/ folder */ }
+      has = (a) => keys.has(a.id + '__' + a.name) || folder.has(window.NoetRestore.fitName(a.id + '__' + this.safeName(a.name)));
+    }
+    if (!app()) return;
+    let found = false;
+    for (const a of lacking()) if (has(a)) { a.local = true; found = true; this._thumbWait.delete(a.id); }
+    this._marked = sig;
+    if (!found) return;
+    const A = app();
+    A.setState({ notes: A.state.notes.slice() }, () => { A.persist(); this.hydrateInline(); });
+  },
   /* both local copies of an attachment's bytes (folder + IndexedDB) */
   /* notes can share a file (a cleanup archives a copy of the note): its bytes go only with the last one */
   async dropBytes(noteId, a) {
@@ -1235,7 +1277,7 @@ const Attach = {
   async open(meta) {
     const M = mirror();
     if (M && await M.open(meta, { toast: (m, e) => UI.toast(m, e), viewer: (a, f) => Viewer.show(a, f) })) return;
-    let file = meta.local ? await this.readLocal(meta) : null;
+    let file = await this.readLocal(meta);
     if (!file && Cloud.held[meta.id]) file = Cloud.held[meta.id];
     if (!file && Cloud.on()) {
       try { file = await Cloud.fetchAtt(meta); }
@@ -1565,7 +1607,7 @@ const Attach = {
   },
   /* an attachment's bytes on the web, from wherever this copy has them (Attach.open's order) */
   async fileFor(meta) {
-    let file = meta.local ? await this.readLocal(meta) : null;
+    let file = await this.readLocal(meta);
     if (!file && Cloud.held[meta.id]) file = Cloud.held[meta.id];
     if (!file && Cloud.on()) { try { file = await Cloud.fetchAtt(meta); } catch (e) {} }
     if (!file && Sync.on() && (this.activeNote() || {}).id === CLIP_ID) { try { file = await Sync.fetchAttachment(meta); } catch (e) {} }
@@ -1687,7 +1729,7 @@ const Attach = {
       // loadEditor rewrites #ed, so an img still loading the first URL failed (WebKit logged it).
       const show = (u, f) => { img.src = u; this.thumb(img, meta, () => Viewer.show(meta, f)); };
       if (this._objUrls[id] && this._objFiles[id]) { show(this._objUrls[id], this._objFiles[id]); return; }
-      let file = meta.local ? await this.readLocal(meta) : null;
+      let file = await this.readLocal(meta);
       if (!file && Cloud.held[meta.id]) file = Cloud.held[meta.id];
       if (!file && Cloud.on()) { try { file = await Cloud.fetchAtt(meta); } catch (e) {} }
       if (!file && Sync.on() && n.id === CLIP_ID) { try { file = await Sync.fetchAttachment(meta); } catch (e) {} }
@@ -1733,7 +1775,7 @@ const Attach = {
         let url = M ? M.urlFor(meta) : this._objUrls[id];
         if (!url && M) { M.want(meta); box.remove(); return; }   // re-hydrated when it lands
         if (!url) {
-          let file = meta.local ? await this.readLocal(meta) : null;
+          let file = await this.readLocal(meta);
           if (!file && Cloud.held[id]) file = Cloud.held[id];
           if (!file && Cloud.on()) { try { file = await Cloud.fetchAtt(meta); } catch (e) {} }
           if (!file) { box.remove(); return; }     // the link still opens it
@@ -2441,6 +2483,7 @@ const UI = {
       /* the chips (the eyebrow's Attach / Clear) and the primary action (ink on paper, the accent on dark) */
       '#__x-panel .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0 0;}',
       '#__x-panel .row > *{max-width:100%;min-width:0;}',
+      '#__x-panel .row[hidden]{display:none;}',   // .row's own display beats [hidden]
       '#__x-panel button.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;margin:0;padding:0 13px;border-radius:8px;border:1px solid var(--chip-line,rgba(205,214,244,.07));background:var(--chip-bg,rgba(205,214,244,.05));color:var(--text-2,#bac2de);font:var(--chip-weight,400) 12.5px/1 var(--appfont,var(--sans,system-ui,sans-serif));white-space:nowrap;cursor:pointer;-webkit-appearance:none;appearance:none;}',
       '#__x-panel button.b:hover{background:var(--fill-2,rgba(205,214,244,.07));color:var(--text,#cdd6f4);}',
       '#__x-panel button.b.p{border-color:transparent;background:var(--primary-bg,#cba6f7);color:var(--primary-fg,#1e1e2e);font-weight:600;}',
@@ -3560,6 +3603,7 @@ async function exportAll(docs) {
     const r = await window.NoetRestore.build({ notes: s.notes, folders: s.folders, favOrder: s.favOrder || [] },
       typeof docs === 'function' ? docs() : docs, (meta, note) => fetchBytes(meta, note, ctl.signal), $fmt.captured(), {
         write: (p) => sink.write(p), signal: ctl.signal,
+        onNotes: (p) => card.line(p.done.toLocaleString('en-US') + ' of ' + p.total.toLocaleString('en-US') + (p.total === 1 ? ' note' : ' notes'), p.done, p.total),
         onProgress: (p) => card.line(p.total ? p.done.toLocaleString('en-US') + ' of ' + p.total.toLocaleString('en-US') + ' attachments' : 'Writing…', p.done, p.total)
       });
     card.line('Finishing the file…');
@@ -4813,6 +4857,7 @@ function ensureClipboardNote() {
 
 function onPersist() {
   Backups.schedule();
+  Attach.markHeldSoon();
   if (window.__noetDevsync) window.__noetDevsync.onPersist();
   UI.render();   // status() follows every save (the ledger, the Clipboard card and the gutter read it)
   // push only after REAL local editing of the clipboard note — cloud-merge persists
@@ -4958,6 +5003,7 @@ function boot() {
   UI.mount();
   if (!nativeStore()) PopOut.start();   // a pop-out window left open across a reload asks again
   UpdatePrompt.init();
+  Attach.markHeldSoon();   // a library opened with unmarked files heals without an edit
   // iOS: load the mirror's on-disk index first — inline images render offline from it
   if (mirror()) mirror().start().catch((e) => console.error('noet mirror start failed', e));
   FS.load().then(() => {

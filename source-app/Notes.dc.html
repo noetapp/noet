@@ -2940,7 +2940,9 @@ class Component extends DCLogic {
     // made only once the save dialog has opened (it must follow the click at once)
     const files = () => this.state.notes.map((n, i) => {
       const folder = (this.state.folders.find(f => f.id === n.folder) || {}).name;
-      return { name: (folder ? this.slug(folder) + '/' : '') + this.slug(n.title) + '-' + (i + 1) + '.md', data: enc.encode(this.toMd(n)) };
+      const toMd = () => enc.encode(this.toMd(n));
+      // a getter: each note is converted as it is written, so the export can count them
+      return { name: (folder ? this.slug(folder) + '/' : '') + this.slug(n.title) + '-' + (i + 1) + '.md', clip: n.id === CLIP_ID, get data() { return toMd(); } };
     });
     // the .md files are for reading; noet-restore adds the lossless backup and the attachments
     if (window.__noetExtras) window.__noetExtras.exportAll(files);

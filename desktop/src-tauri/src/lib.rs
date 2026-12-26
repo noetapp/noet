@@ -2,6 +2,7 @@ mod ai;
 mod db;
 mod export;
 mod files;
+mod fit;
 mod links;
 mod quit;
 mod speech;
@@ -83,10 +84,20 @@ pub fn run() {
             app.manage(files::Data(data));
             app.manage(export::Export::default());
             let (opener, saver) = (app.handle().clone(), app.handle().clone());
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("Notes.dc.html".into()))
+            let area = app.primary_monitor().ok().flatten().map(|m| {
+                let (r, scale) = (m.work_area(), m.scale_factor());
+                let (at, size) = (r.position.to_logical::<f64>(scale), r.size.to_logical::<f64>(scale));
+                (at.x, at.y, size.width, size.height)
+            });
+            let fit = fit::fit(area);
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("Notes.dc.html".into()));
+            if let Some((x, y)) = fit.position {
+                window = window.position(x, y);
+            }
+            window
                 .title("noet")
-                .inner_size(1200.0, 820.0)
-                .min_inner_size(420.0, 480.0)
+                .inner_size(fit.size.0, fit.size.1)
+                .min_inner_size(fit.min.0, fit.min.1)
                 // Tauri's own drop handler swallows the page's drag and drop (notes, folders, files).
                 .disable_drag_drop_handler()
                 // A link in a note must never replace the app with another page.

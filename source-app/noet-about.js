@@ -28,7 +28,7 @@
     ['', 'By using noet, you accept these terms.', 'Thanks for trying it. We hope it makes your day a little easier.']
   ];
 
-  const CSS = '.tk-about-back{position:fixed;inset:0;z-index:2147482000;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;background:var(--scrim,rgba(8,8,14,.7));}'
+  const CSS = '.tk-about-back{position:fixed;inset:0;z-index:2147482000;display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 12px) calc(env(safe-area-inset-right,0px) + 12px) calc(env(safe-area-inset-bottom,0px) + 12px) calc(env(safe-area-inset-left,0px) + 12px);box-sizing:border-box;background:var(--scrim,rgba(8,8,14,.7));}'
     + '.tk-about{box-sizing:border-box;width:min(580px,100%);max-height:100%;display:flex;flex-direction:column;background:var(--sheet-bg,#1e1e2e);color:var(--text,#cdd6f4);border:1px solid var(--line-2,#45475a);border-radius:16px;font-size:13.5px;font-family:var(--appfont,-apple-system,BlinkMacSystemFont,system-ui,sans-serif);line-height:1.5;}'
     + '.tk-about h2{margin:0;padding:18px 22px 6px;font-size:19px;}.tk-about-body{overflow:auto;padding:0 22px;min-height:0;}.tk-about-body p{margin:10px 0;}.tk-about-body em{display:block;opacity:.75;}'
     + '.tk-about-row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:12px 22px 18px;}'

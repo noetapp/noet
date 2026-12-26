@@ -33,7 +33,7 @@ with its pairing code. Still, keep the server on a private network if you can.
    devices). In the web app from your server, **Turn on sync** already uses your server. In the desktop
    app, first open **Advanced: use my own server** and enter your HTTPS address, then choose **Turn on
    sync**.
-2. noet shows a QR code and the same code as text.
+2. noet shows a QR code and the same code as text, with a **Copy code** button.
 3. On each other device choose **I already use noet**, then **Scan with camera**, or paste the code and
    choose **Connect**. Check the server shown and choose **Share and connect**.
 

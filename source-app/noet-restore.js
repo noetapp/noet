@@ -365,16 +365,38 @@ function attachmentList(notes) {
 const cancelled = () => { const e = new Error('cancelled'); e.name = 'AbortError'; return e; };
 const stopIf = (signal) => { if (signal && signal.aborted) throw cancelled(); };
 
-/* state: {notes, folders, ...}; docs: [{name, data: Uint8Array}] (the readable .md files);
+/* a turn for the page to paint the count and hear Cancel; a hidden tab has nothing to paint and
+   would be throttled to a turn a second */
+const breathe = () => (root.document && root.document.hidden ? null : new Promise((r) => setTimeout(r, 0)));
+
+/* state: {notes, folders, ...}; docs: [{name, data: Uint8Array, clip?}] (the readable .md files;
+   `data` may be a getter, read once, so each is made as it is written);
    bytesFor(meta, note) -> Blob | null (or throws why). opts: write(piece) streams the zip out
-   (else it is returned as `blob`), signal, onProgress({done, total}), concurrency, limits.
+   (else it is returned as `blob`), signal, onNotes({done, total}) over the .md files (the Clipboard's
+   is not a note), onProgress({done, total}) over the attachments, concurrency, limits.
    -> { blob, files, missing: [names], why: [{name, why}] }. The manifest goes last: it lists
    the checksums of the files as they were written. */
 async function build(state, docs, bytesFor, captured, opts) {
   const o = opts || {};
   const Z = root.NoetZip, parts = [];
   const zip = zipWriter(o.write || (async (p) => { parts.push(p); }), o.limits);
-  for (const d of docs) { stopIf(o.signal); await zip.add(d.name, d.data, d.data.length, crc(d.data)); }
+  const notesTotal = docs.filter((d) => !d.clip).length;
+  let notesDone = 0, shown = 0;
+  const count = async () => {
+    if (!o.onNotes || !notesTotal) return;
+    o.onNotes({ done: notesDone, total: notesTotal });
+    await breathe();
+    shown = Date.now();
+  };
+  await count();
+  for (const d of docs) {
+    stopIf(o.signal);
+    const data = d.data;
+    await zip.add(d.name, data, data.length, crc(data));
+    if (!d.clip) notesDone++;
+    if (Date.now() - shown >= 50) await count();
+  }
+  await count();
   const items = attachmentList(state.notes), list = [], missing = [], why = [], gaps = [];
   const get = async (it) => {
     try {

@@ -27,7 +27,7 @@ try { pw = require('playwright'); fs.accessSync(RELAY_PHP); }
 catch (e) { console.error('harness: ' + e.message); process.exit(2); }
 
 const OLD_RELEASE = 'a3290d7';   // noet 2026.12.24.3
-const EXPECTED_CHECKS = 37;   // hard-coded on purpose
+const EXPECTED_CHECKS = 39;   // hard-coded on purpose
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'noet-devsync-'));
 const SECRET = crypto.randomBytes(16).toString('hex');   // this run's own
 const expect = (cond, what) => { if (!cond) throw new Error(what); };
@@ -859,6 +859,56 @@ try {
     await editNote(D, 'n5001', { html: '<div>later the same</div>' });
     await until([D, E], 'the text arrives', async () => (await library(E)).some((n) => n[0] === 'Same' && n[1] === '<div>later the same</div>') && converged([D, E]));
     for (const d of [E, D]) same(await d.page.evaluate(async () => (await window.__noetDevsync.trash()).map((n) => n.title)), [mine], d.label + ': the Trash lists it');
+  });
+  /* through the screen, as a person does: the chip's icon and title, then a click on it */
+  const openOnScreen = async (d, id) => {
+    await d.page.evaluate((id) => new Promise((done) => {
+      const app = window.__noetApp;
+      app.setState({ activeId: id, tabs: [id] }, () => { app._loaded = null; app.loadEditor(true); done(); });
+    }), id);
+    await until([d], d.label + ': the chip says the file is here', async () => (await d.page.getAttribute('.dk-att', 'title', { timeout: 500 })) === 'In your noet folder — click to open', 20000);
+    await d.page.click('.dk-att');
+    await d.page.waitForSelector('#__x-viewer', { timeout: 10000 });
+    await d.page.evaluate(() => document.getElementById('__x-viewer').remove());
+  };
+  let R, S;
+  await check('a note deleted and restored on one device opens its attachment on the other, both ways', async () => {
+    const own = await startRelay('restore');
+    R = await device('R', engines[0], { relayUrl: own.url }); S = await device('S', engines[1], { relayUrl: own.url });
+    await addNote(R, 'n6001', 'Restore me', '<div>has a file</div>');
+    await R.page.evaluate(() => window.__noetExtras.attachFiles([new File(['restored file bytes'], 'r.txt', { type: 'text/plain' })]));
+    await R.page.evaluate(() => window.__noetDevsync.open());
+    await R.page.click('[data-dv=on]');
+    await R.page.fill('[data-dv=email]', 'restore@example.com');
+    await R.page.click('[data-dv=send]');
+    await R.page.fill('[data-dv=pin]', '123456');
+    await R.page.click('[data-dv=verify]');
+    const c = await R.page.textContent('[data-dv=thecode]');
+    await S.page.evaluate(async (c) => { const D = window.__noetDevsync, to = await D.inspect(c); await D.join(c, '', { confirmHost: to.host }); }, c);
+    const bytes = async (d) => (await library(d)).find((n) => n[0] === 'Restore me')?.[2]?.[0]?.[1];
+    await until([R, S], 'S has the file', async () => (await bytes(S)) === 'restored file bytes');
+    await R.page.evaluate(() => window.__noetDevsync.close && window.__noetDevsync.close());
+    for (const [by, other] of [[R, S], [S, R]]) {
+      await by.page.evaluate(() => window.__noetApp.deleteNote('n6001'));
+      await until([R, S], 'the delete arrives', async () => !(await library(other)).some((n) => n[0] === 'Restore me'));
+      await by.page.evaluate(() => window.NoetTrash.restore('n6001'));
+      await until([R, S], 'the restore arrives', async () => (await bytes(other)) === 'restored file bytes');
+      await openOnScreen(other, 'n6001');
+      await openOnScreen(by, 'n6001');
+    }
+  });
+  await check('a device left with the file unmarked recovers by itself when the app is next opened', async () => {
+    /* what an earlier version saved after such a restore: the file listed, its bytes here, no mark */
+    await S.page.evaluate(async () => {
+      const app = window.__noetApp, s = window.__noetPlatform.store;
+      window.__noetExtras.Attach.markHeldSoon = () => {};   // until the reload, as before the fix
+      for (const n of app.state.notes) for (const a of n.attachments || []) delete a.local;
+      await new Promise((done) => app.setState({ notes: app.state.notes.slice() }, () => { app.persist(); done(); }));
+      for (let i = 0; i < 5 && (i === 0 || s.dirty()); i++) await s.flush();
+    });
+    await S.page.reload();
+    await S.page.waitForFunction(() => window.__noetApp && window.__noetApp.booted && window.__noetExtras, null, { timeout: 30000 });
+    await openOnScreen(S, 'n6001');
   });
   if (errors.length) { failed = true; console.log('FAIL page errors\n  ' + errors.join('\n  ')); }
 } catch (e) {
